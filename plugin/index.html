@@ -40,6 +40,14 @@
     <input type="checkbox" id="withAudio" checked><label for="withAudio">Audio</label>
   </div>
   <div class="bar">
+    <label>Apply to</label>
+    <select id="mode">
+      <option value="auto" selected>Auto</option>
+      <option value="adjustment">Adjustment layer</option>
+      <option value="clips">Clips at the cut</option>
+    </select>
+  </div>
+  <div class="bar">
     <button id="insert" class="primary">Insert at playhead</button>
     <button id="sync">Sync library</button>
   </div>
@@ -56,6 +64,7 @@
   </details>
   <div id="log"></div>
 
+  <script src="pako_deflate.min.js"></script>
   <script src="easing.js"></script>
   <script src="main.js"></script>
 </body>

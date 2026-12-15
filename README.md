@@ -17,13 +17,18 @@ The previews in `previews/` are approximate renders on test footage.
 1. In Premiere, go to Settings → Plugins and turn on **Enable developer mode**. Restart Premiere.
 2. In **UXP Developer Tool** (from the Creative Cloud app), go to **Add Plugin**, choose `plugin/manifest.json`, then select **Load**.
 3. Open it from **Window → UXP Plugins → Transition Lab**.
-4. Each project needs one adjustment layer (File → New → Adjustment Layer). The panel finds it and files it in a "Transition Lab Media" bin.
+No other setup is needed. The panel makes a correctly sized adjustment layer for each sequence, whatever its frame size or frame rate, and keeps it in a "Transition Lab Media" bin.
 
 To share the panel with others, package it as a `.ccx` file from UXP Developer Tool (••• → Package).
 
 ## Using it
 
 Put the playhead on a cut, pick a transition, then click **Insert at playhead** (or double-click the transition). **Speed** makes it faster or slower. **Sync library** picks up new transitions.
+
+**Apply to** decides where the effects go:
+- **Auto** (the default) uses an adjustment layer, and falls back to Clips if that fails.
+- **Adjustment layer** affects everything below it, including titles.
+- **Clips at the cut** puts the effects on the two clips either side of the edit.
 
 Under **Tools**:
 - **Export effect catalogue** saves every effect's real match name and parameter list from your Premiere version. Add it to `catalog/` so recipes can be checked against it.

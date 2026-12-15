@@ -70,7 +70,8 @@ previews/      approximate MP4 previews (rendered)
 thumbs/        3-frame strips shown in the panel (rendered)
 sfx/           audio used by recipes
 catalog/       effect catalogue exported from Premiere
-plugin/        the UXP panel (manifest.json, index.html, main.js, easing.js)
+plugin/        the UXP panel (manifest.json, index.html, main.js, easing.js, pako gzip)
+plugin/template/adjustment-layer.xml  Premiere project holding one adjustment layer, with {{W}} {{H}} {{FRAME}} {{NAME}} {{SEQ}} placeholders. The panel fills them in for each sequence size and imports the result. It was made in Premiere 26.0. If a future Premiere rejects it, re-save a fresh one-adjustment-layer project and re-template it the same way.
 tools/         build.js (validate and index), render_preview.py
 index.json     generated, read by the panel
 ```

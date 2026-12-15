@@ -9,12 +9,14 @@ const ppro = require("premierepro");
 const uxp = require("uxp");
 const lfs = uxp.storage.localFileSystem;
 const Easing = globalThis.TLEasing || require("./easing.js");
+const pako = globalThis.pako || require("./pako_deflate.min.js");
 
 const TPS = 254016000000;            // Premiere ticks per second
 const CLIP = 1;                       // Constants.TrackItemType.Clip
 const DEFAULT_LIB = "https://raw.githubusercontent.com/juanshot2/transition-lab-library/main/";
 const MEDIA_BIN = "Transition Lab Media";
-const PLUGIN_VERSION = "0.2.0";
+const PLUGIN_VERSION = "0.3.0";
+const TEMPLATE_SEQ = "TL Template Sequence";
 
 const $ = id => document.getElementById(id);
 let library = [];      // index entries
@@ -77,19 +79,49 @@ async function getMediaBin(project) {
   return ppro.FolderItem.cast(bin);
 }
 
-// An adjustment layer to place. UXP can't create one, so use one already in the project:
-// first one in the Transition Lab Media bin, otherwise any item named like "Adjustment Layer".
-async function findAdjustmentLayer(project) {
+// UXP can't create adjustment layers, so the panel ships a tiny Premiere project
+// (template/adjustment-layer.xml) holding one. For each sequence size and frame rate
+// it fills in the size, gzips it, imports it and keeps the resulting
+// "TL Adjustment WxH @fps" item in the Transition Lab Media bin for reuse.
+async function ensureAdjustmentLayer(project, w, h, frameTicks) {
+  const fps = +(TPS / frameTicks).toFixed(3);
+  const name = `TL Adjustment ${w}x${h} @${fps}`;
   const bin = await getMediaBin(project);
-  for (const it of await bin.getItems()) if (/adjustment layer/i.test(it.name)) return it;
-  const root = await project.getRootItem();
-  let found = null;
-  await walkItems(root, it => { if (/adjustment layer/i.test(it.name) && !found) { found = it; return "stop"; } });
-  if (found) {
-    try { run(project, "Transition Lab: file adjustment layer", () => [ppro.FolderItem.cast(root).createMoveItemAction(found, bin)]); } catch (e) {}
-    return found;
+  for (const it of await bin.getItems()) if (it.name === name) return it;
+
+  log(`  building ${name}`);
+  const pluginDir = await lfs.getPluginFolder();
+  const tpl = await (await pluginDir.getEntry("template/adjustment-layer.xml")).read();
+  const xml = tpl.split("{{W}}").join(String(w)).split("{{H}}").join(String(h))
+    .split("{{FRAME}}").join(String(Math.round(frameTicks)))
+    .split("{{NAME}}").join(name).split("{{SEQ}}").join(TEMPLATE_SEQ);
+  const data = await lfs.getDataFolder();
+  const file = await data.createFile(name.replace(/[^A-Za-z0-9 @._-]/g, "_") + ".prproj", { overwrite: true });
+  await file.write(pako.gzip(xml).buffer, { format: uxp.storage.formats.binary });
+
+  const before = new Set((await bin.getItems()).map(i => i.name));
+  if (!await project.importFiles([file.nativePath], true, bin, false)) throw new Error("Premiere refused the adjustment layer template");
+
+  // The import arrives as a bin named after the file; pull the layer out, drop the rest.
+  let layer = null;
+  const wrappers = (await bin.getItems()).filter(i => !before.has(i.name));
+  const scan = async (folderItem, parent) => {
+    const f = await asFolder(folderItem);
+    if (!f) { if (folderItem.name === name && !layer) layer = { item: folderItem, parent }; return; }
+    for (const c of await f.getItems()) await scan(c, f);
+  };
+  for (const wr of wrappers) await scan(wr, bin);
+  if (!layer) throw new Error("adjustment layer missing from the imported template");
+  if (layer.parent !== bin) run(project, "Transition Lab: file adjustment layer", () => [layer.parent.createMoveItemAction(layer.item, bin)]);
+  for (const sq of await project.getSequences()) {
+    if (sq.name === TEMPLATE_SEQ) { try { await project.deleteSequence(sq); } catch (e) {} }
   }
-  throw new Error("No adjustment layer in this project. Make one once (File → New → Adjustment Layer, at your sequence size) and insert again.");
+  for (const wr of wrappers) {
+    if (!await asFolder(wr)) continue; // only the imported wrapper bin, never the layer itself
+    try { run(project, "Transition Lab: tidy", () => [bin.createRemoveItemAction(wr)]); } catch (e) {}
+  }
+  try { await file.delete(); } catch (e) {}
+  return layer.item;
 }
 
 async function trackFree(track, from, to) {
@@ -193,22 +225,25 @@ async function writeParam(project, param, p, ctx) {
     run(project, "Transition Lab: value", () => [param.createSetValueAction(param.createKeyframe(conv(p.value)), true)]);
     return 1;
   }
-  // Bake: one key per frame between the first and last recipe key, plus the exact last key.
+  // Bake: one linear key per frame across the window this clip covers (the whole
+  // layer in adjustment mode, the clip's share of the transition in clip mode).
   const keys = p.keys.map(k => ({ ...k, t: k.t * ctx.speed }));
-  const t0 = keys[0].t, t1 = keys[keys.length - 1].t;
+  const [w0, w1] = ctx.window;
   const frame = ctx.frameTicks / TPS;
   const samples = [];
   const hold = typeof keys[0].v === "boolean" || typeof keys[0].v === "string";
-  if (hold) for (const k of keys) samples.push({ t: k.t, v: k.v });
-  else {
-    for (let t = t0; t < t1 - 1e-6; t += frame) samples.push({ t, v: Easing.valueAt(keys, t) });
-    samples.push({ t: t1, v: keys[keys.length - 1].v });
+  if (hold) {
+    samples.push({ t: w0, v: Easing.valueAt(keys, w0) });
+    for (const k of keys) if (k.t > w0 && k.t <= w1) samples.push({ t: k.t, v: k.v });
+  } else {
+    for (let t = w0; t < w1 - 1e-6; t += frame) samples.push({ t, v: Easing.valueAt(keys, t) });
+    samples.push({ t: w1, v: Easing.valueAt(keys, w1) });
   }
   run(project, "Transition Lab: keyframes", () => {
     const acts = [param.createSetTimeVaryingAction(true)];
     for (const s of samples) {
       const kf = param.createKeyframe(conv(s.v));
-      kf.position = TT.ticks(ctx.timeBase + (s.t - ctx.layerStart) * TPS);
+      kf.position = TT.ticks(ctx.timeBase + (s.t - ctx.window[0]) * TPS);
       acts.push(param.createAddKeyframeAction(kf));
     }
     return acts;
@@ -284,25 +319,37 @@ async function insertTransition(id) {
   try { const r = await seq.getFrameSize(); w = r.width; h = r.height; } catch (e) {}
 
   log(`\n▶ ${recipe.name} at ${(cut / TPS).toFixed(2)}s, ${speed}×`);
-  const adj = await findAdjustmentLayer(project);
-
+  const mode = $("mode").value;
   const spans = recipe.layers.map(L => {
     const s = (L.start ?? -recipe.durationIn) * speed, e = (L.end ?? recipe.durationOut) * speed;
-    // snap clip edges to whole frames; keys stay exact relative to the cut
+    // snap clip edges to whole frames
     const a = Math.round((cut + s * TPS) / frameTicks) * frameTicks;
     const b = Math.round((cut + e * TPS) / frameTicks) * frameTicks;
     return { s: (a - cut) / TPS, e: (b - cut) / TPS, start: a, dur: Math.max(frameTicks, b - a) };
   });
   const from = Math.min(...spans.map(x => x.start)), to = Math.max(...spans.map(x => x.start + x.dur));
-  const vBase = await findFreeTracks(seq, "video", recipe.layers.length, from, to);
 
-  for (let i = 0; i < recipe.layers.length; i++) {
-    const L = recipe.layers[i], sp = spans[i];
-    const item = await place(project, seq, editor, adj, "video", vBase + i, sp.start, sp.dur, frameTicks);
-    try { run(project, "Transition Lab: name", () => [item.createSetNameAction(recipe.name)]); } catch (e) {}
-    const timeBase = settings.seqTime ? sp.start : TT.n(await item.getInPoint());
-    log(` V${vBase + i + 1}: adjustment layer`);
-    await applyEffects(project, item, L, { speed, frameTicks, w, h, timeBase, layerStart: sp.s });
+  let adj = null;
+  if (mode !== "clips") {
+    try { adj = await ensureAdjustmentLayer(project, w, h, frameTicks); }
+    catch (e) {
+      if (mode === "adjustment") throw e;
+      log(`  adjustment layer unavailable (${e.message}); applying to clips instead`);
+    }
+  }
+
+  if (adj) {
+    const vBase = await findFreeTracks(seq, "video", recipe.layers.length, from, to);
+    for (let i = 0; i < recipe.layers.length; i++) {
+      const L = recipe.layers[i], sp = spans[i];
+      const item = await place(project, seq, editor, adj, "video", vBase + i, sp.start, sp.dur, frameTicks);
+      try { run(project, "Transition Lab: name", () => [item.createSetNameAction(recipe.name)]); } catch (e) {}
+      const timeBase = settings.seqTime ? sp.start : TT.n(await item.getInPoint());
+      log(` V${vBase + i + 1}: adjustment layer`);
+      await applyEffects(project, item, L, { speed, frameTicks, w, h, timeBase, window: [sp.s, sp.e] });
+    }
+  } else {
+    await applyToClips(project, seq, recipe, spans, cut, { speed, frameTicks, w, h });
   }
 
   if ($("withAudio").checked && recipe.audio && recipe.audio.length) {
@@ -320,6 +367,41 @@ async function insertTransition(id) {
   }
   await seq.setPlayerPosition(TT.ticks(cut));
   log(`✓ done in ${((Date.now() - t0) / 1000).toFixed(1)}s`);
+}
+
+// ---------- clip mode ----------
+// Fallback that needs no adjustment layer: the effects go straight onto the clips either
+// side of the cut on the topmost track that has an edit there. Titles above aren't affected.
+async function applyToClips(project, seq, recipe, spans, cut, base) {
+  const half = base.frameTicks / 2;
+  const vCount = await seq.getVideoTrackCount();
+  let pair = null;
+  for (let v = vCount - 1; v >= 0 && !pair; v--) {
+    const tr = await seq.getVideoTrack(v);
+    let out = null, inc = null;
+    for (const it of await maybe(tr.getTrackItems(CLIP, false))) {
+      const s0 = TT.n(await it.getStartTime()), e0 = TT.n(await it.getEndTime());
+      if (Math.abs(e0 - cut) < half) out = it;
+      else if (Math.abs(s0 - cut) < half) inc = it;
+      else if (s0 < cut - half && e0 > cut + half) out = inc = it; // playhead mid-clip
+    }
+    if (out || inc) pair = { v, out, inc };
+  }
+  if (!pair) throw new Error("No clip at the playhead. Put the playhead on a cut between two clips.");
+  const items = pair.out === pair.inc ? [pair.out] : [pair.out, pair.inc].filter(Boolean);
+  for (const item of items) {
+    const s0 = TT.n(await item.getStartTime()), e0 = TT.n(await item.getEndTime());
+    const inPt = TT.n(await item.getInPoint());
+    log(` V${pair.v + 1}: ${await item.getName()}`);
+    for (let i = 0; i < recipe.layers.length; i++) {
+      const sp = spans[i];
+      const ws = Math.max(sp.s, (s0 - cut) / TPS), we = Math.min(sp.e, (e0 - cut) / TPS);
+      if (we <= ws) continue;
+      const wsTicks = cut + ws * TPS;
+      const timeBase = settings.seqTime ? wsTicks : inPt + (wsTicks - s0);
+      await applyEffects(project, item, recipe.layers[i], { ...base, timeBase, window: [ws, we] });
+    }
+  }
 }
 
 // ---------- library ----------
