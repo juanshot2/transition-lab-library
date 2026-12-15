@@ -1,0 +1,90 @@
+{
+  "schema": 1,
+  "version": 1,
+  "id": "whip-right",
+  "name": "Whip Right",
+  "category": "Whip",
+  "tags": [
+    "whip",
+    "pan",
+    "swish",
+    "fast"
+  ],
+  "description": "Whip pan to the right: the frame wraps sideways with heavy directional blur.",
+  "durationIn": 0.3,
+  "durationOut": 0.3,
+  "layers": [
+    {
+      "type": "adjustment",
+      "effects": [
+        {
+          "matchName": "AE.ADBE Offset",
+          "displayName": "Offset",
+          "params": [
+            {
+              "name": "Shift Center To",
+              "index": 0,
+              "unit": "frame",
+              "keys": [
+                {
+                  "t": -0.3,
+                  "v": {
+                    "x": 0.5,
+                    "y": 0.5
+                  },
+                  "ease": "easeInQuart"
+                },
+                {
+                  "t": 0,
+                  "v": {
+                    "x": 1.0,
+                    "y": 0.5
+                  },
+                  "ease": "easeOutQuart"
+                },
+                {
+                  "t": 0.3,
+                  "v": {
+                    "x": 1.5,
+                    "y": 0.5
+                  }
+                }
+              ]
+            }
+          ]
+        },
+        {
+          "matchName": "AE.ADBE Motion Blur",
+          "displayName": "Directional Blur",
+          "params": [
+            {
+              "name": "Direction",
+              "index": 0,
+              "value": 90
+            },
+            {
+              "name": "Blur Length",
+              "index": 1,
+              "keys": [
+                {
+                  "t": -0.3,
+                  "v": 0,
+                  "ease": "easeInQuart"
+                },
+                {
+                  "t": 0,
+                  "v": 220,
+                  "ease": "easeOutQuart"
+                },
+                {
+                  "t": 0.3,
+                  "v": 0
+                }
+              ]
+            }
+          ]
+        }
+      ]
+    }
+  ]
+}

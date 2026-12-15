@@ -1,0 +1,501 @@
+// Transition Lab 0.2 — builds transitions from JSON recipes synced from a GitHub library.
+//
+// Recipe times are seconds relative to the cut (negative = before). Each layer becomes
+// an adjustment layer on a free track above the playhead; each effect is created by
+// match name and its keys are baked to one linear keyframe per sequence frame, so the
+// easing comes out the same at any frame rate.
+
+const ppro = require("premierepro");
+const uxp = require("uxp");
+const lfs = uxp.storage.localFileSystem;
+const Easing = globalThis.TLEasing || require("./easing.js");
+
+const TPS = 254016000000;            // Premiere ticks per second
+const CLIP = 1;                       // Constants.TrackItemType.Clip
+const DEFAULT_LIB = "https://raw.githubusercontent.com/juanshot2/transition-lab-library/main/";
+const MEDIA_BIN = "Transition Lab Media";
+const PLUGIN_VERSION = "0.2.0";
+
+const $ = id => document.getElementById(id);
+let library = [];      // index entries
+let recipes = {};      // id -> recipe
+let selectedId = null;
+
+// ---------- logging & settings ----------
+function log(...a) {
+  const line = a.map(x => (typeof x === "object" ? JSON.stringify(x) : String(x))).join(" ");
+  $("log").textContent += line + "\n";
+  $("log").scrollTop = $("log").scrollHeight;
+  console.log(line);
+}
+const settings = {
+  get libUrl() { return localStorage.getItem("tl.libUrl") || DEFAULT_LIB; },
+  set libUrl(v) { localStorage.setItem("tl.libUrl", v.endsWith("/") ? v : v + "/"); },
+  get seqTime() { return localStorage.getItem("tl.seqTime") === "1"; },
+  set seqTime(v) { localStorage.setItem("tl.seqTime", v ? "1" : "0"); }
+};
+
+// ---------- Premiere helpers ----------
+const TT = {
+  ticks: t => ppro.TickTime.createWithTicks(String(Math.round(t))),
+  n: tt => Number(tt.ticksNumber !== undefined ? tt.ticksNumber : tt.ticks)
+};
+const maybe = async v => await v;
+
+function run(project, label, build) {
+  let ok = false;
+  project.lockedAccess(() => {
+    ok = project.executeTransaction(c => { for (const a of build()) if (a) c.addAction(a); }, label);
+  });
+  return ok;
+}
+
+async function frameTicksOf(seq) {
+  const tb = Number(await seq.getTimebase());
+  return tb > 0 ? tb : TPS / 25;
+}
+
+async function walkItems(folder, visit, depth = 0) {
+  if (depth > 6) return;
+  for (const it of await folder.getItems()) {
+    if (await visit(it, folder) === "stop") return "stop";
+    const sub = await asFolder(it);
+    if (sub && await walkItems(sub, visit, depth + 1) === "stop") return "stop";
+  }
+}
+async function asFolder(item) {
+  try { const f = ppro.FolderItem.cast(item); const k = await f.getItems(); return Array.isArray(k) ? f : null; }
+  catch (e) { return null; }
+}
+async function getMediaBin(project) {
+  const root = await project.getRootItem();
+  let bin = (await root.getItems()).find(i => i.name === MEDIA_BIN);
+  if (!bin) {
+    run(project, "Transition Lab: media bin", () => [root.createBinAction(MEDIA_BIN, false)]);
+    bin = (await root.getItems()).find(i => i.name === MEDIA_BIN);
+  }
+  return ppro.FolderItem.cast(bin);
+}
+
+// An adjustment layer to place. UXP can't create one, so use one already in the project:
+// first one in the Transition Lab Media bin, otherwise any item named like "Adjustment Layer".
+async function findAdjustmentLayer(project) {
+  const bin = await getMediaBin(project);
+  for (const it of await bin.getItems()) if (/adjustment layer/i.test(it.name)) return it;
+  const root = await project.getRootItem();
+  let found = null;
+  await walkItems(root, it => { if (/adjustment layer/i.test(it.name) && !found) { found = it; return "stop"; } });
+  if (found) {
+    try { run(project, "Transition Lab: file adjustment layer", () => [ppro.FolderItem.cast(root).createMoveItemAction(found, bin)]); } catch (e) {}
+    return found;
+  }
+  throw new Error("No adjustment layer in this project. Make one once (File → New → Adjustment Layer, at your sequence size) and insert again.");
+}
+
+async function trackFree(track, from, to) {
+  for (const it of await maybe(track.getTrackItems(CLIP, false))) {
+    const s = TT.n(await it.getStartTime()), e = TT.n(await it.getEndTime());
+    if (s < to && e > from) return false;
+  }
+  return true;
+}
+async function findFreeTracks(seq, kind, need, from, to) {
+  if (!need) return -1;
+  const count = kind === "video" ? await seq.getVideoTrackCount() : await seq.getAudioTrackCount();
+  const free = [];
+  for (let i = 0; i < count; i++) free.push(await trackFree(kind === "video" ? await seq.getVideoTrack(i) : await seq.getAudioTrack(i), from, to));
+  for (let i = 0; i <= count; i++) {
+    let ok = true;
+    for (let k = 0; k < need; k++) if (i + k < count && !free[i + k]) { ok = false; break; }
+    if (ok) return i;
+  }
+  return count;
+}
+async function itemAt(seq, kind, index, start, frameTicks) {
+  const tr = kind === "video" ? await seq.getVideoTrack(index) : await seq.getAudioTrack(index);
+  if (!tr) return null;
+  for (const it of await maybe(tr.getTrackItems(CLIP, false))) {
+    if (Math.abs(TT.n(await it.getStartTime()) - start) < frameTicks / 2) return it;
+  }
+  return null;
+}
+
+// Place `pi` for exactly [start, start+dur] on a track. Source in/out is set first so the
+// overwrite never runs past the range we checked was free.
+async function place(project, seq, editor, pi, kind, index, start, dur, frameTicks) {
+  let clipPI = null, ranged = false;
+  try { clipPI = ppro.ClipProjectItem.cast(pi); } catch (e) {}
+  if (clipPI && clipPI.createSetInOutPointsAction) {
+    try { ranged = run(project, "Transition Lab: range", () => [clipPI.createSetInOutPointsAction(TT.ticks(0), TT.ticks(dur))]); } catch (e) {}
+  }
+  const v = kind === "video" ? index : 0, a = kind === "audio" ? index : 0;
+  let ok = false;
+  try { ok = run(project, "Transition Lab: place", () => [editor.createOverwriteItemAction(pi, TT.ticks(start), v, a)]); }
+  catch (e) { log("  overwrite failed:", e.message); }
+  if (!ok) ok = run(project, "Transition Lab: place", () => [editor.createInsertProjectItemAction(pi, TT.ticks(start), v, a, true)]);
+  if (ranged) { try { run(project, "Transition Lab: range", () => [clipPI.createClearInOutPointsAction()]); } catch (e) {} }
+
+  const item = await itemAt(seq, kind, index, start, frameTicks);
+  if (!item) throw new Error(`Couldn't find the placed clip on ${kind === "video" ? "V" : "A"}${index + 1}`);
+  if (Math.abs(TT.n(await item.getEndTime()) - (start + dur)) >= frameTicks / 2) {
+    run(project, "Transition Lab: trim", () => [item.createSetEndAction(TT.ticks(start + dur))]);
+  }
+  return item;
+}
+
+// ---------- effects ----------
+let filterNames = null;
+async function createEffect(spec) {
+  try { return await ppro.VideoFilterFactory.createComponent(spec.matchName); }
+  catch (e) {
+    // fall back to the display name (match names can differ between versions)
+    if (!filterNames) filterNames = { m: await ppro.VideoFilterFactory.getMatchNames(), d: await ppro.VideoFilterFactory.getDisplayNames() };
+    const i = filterNames.d.findIndex(n => n.toLowerCase() === (spec.displayName || "").toLowerCase());
+    if (i >= 0) return await ppro.VideoFilterFactory.createComponent(filterNames.m[i]);
+    throw new Error(`effect ${spec.displayName || ""} (${spec.matchName}) isn't available`);
+  }
+}
+
+async function resolveParam(comp, p, cache) {
+  const count = await maybe(comp.getParamCount());
+  if (!cache.names) {
+    cache.names = [];
+    for (let i = 0; i < count; i++) cache.names.push(((await maybe(comp.getParam(i))).displayName || "").toLowerCase());
+  }
+  for (const n of [p.name, ...(p.aliases || [])].filter(Boolean)) {
+    const i = cache.names.indexOf(n.toLowerCase());
+    if (i >= 0) return comp.getParam(i);
+  }
+  if (Number.isInteger(p.index) && p.index < count) return comp.getParam(p.index);
+  return null;
+}
+
+function toPoint(v, ctx) {
+  // Recipes give points as fractions of the frame; convert if this param works in pixels.
+  const x = ctx.pixels ? v.x * ctx.w : v.x, y = ctx.pixels ? v.y * ctx.h : v.y;
+  if (ppro.PointF) { try { return new ppro.PointF(x, y); } catch (e) {} }
+  return { x, y };
+}
+
+async function writeParam(project, param, p, ctx) {
+  const isPoint = p.unit === "frame" || [p.value, ...(p.keys || []).map(k => k.v)].some(v => v && typeof v === "object");
+  if (isPoint) {
+    // Decide pixels vs fractions from the param's current (default, centred) value.
+    try {
+      const cur = (await param.getValueAtTime(TT.ticks(ctx.timeBase))).value;
+      const arr = Array.isArray(cur) ? cur : [cur.x, cur.y];
+      ctx.pixels = Math.abs(arr[0]) > 2 || Math.abs(arr[1]) > 2;
+    } catch (e) { ctx.pixels = false; }
+  }
+  const conv = v => (v && typeof v === "object" ? toPoint(v, ctx) : v);
+
+  if ("value" in p) {
+    run(project, "Transition Lab: value", () => [param.createSetValueAction(param.createKeyframe(conv(p.value)), true)]);
+    return 1;
+  }
+  // Bake: one key per frame between the first and last recipe key, plus the exact last key.
+  const keys = p.keys.map(k => ({ ...k, t: k.t * ctx.speed }));
+  const t0 = keys[0].t, t1 = keys[keys.length - 1].t;
+  const frame = ctx.frameTicks / TPS;
+  const samples = [];
+  const hold = typeof keys[0].v === "boolean" || typeof keys[0].v === "string";
+  if (hold) for (const k of keys) samples.push({ t: k.t, v: k.v });
+  else {
+    for (let t = t0; t < t1 - 1e-6; t += frame) samples.push({ t, v: Easing.valueAt(keys, t) });
+    samples.push({ t: t1, v: keys[keys.length - 1].v });
+  }
+  run(project, "Transition Lab: keyframes", () => {
+    const acts = [param.createSetTimeVaryingAction(true)];
+    for (const s of samples) {
+      const kf = param.createKeyframe(conv(s.v));
+      kf.position = TT.ticks(ctx.timeBase + (s.t - ctx.layerStart) * TPS);
+      acts.push(param.createAddKeyframeAction(kf));
+    }
+    return acts;
+  });
+  return samples.length;
+}
+
+async function applyEffects(project, item, layer, ctx) {
+  const chain = await item.getComponentChain();
+  // Intrinsic components (Motion, Opacity…) already exist and get reused.
+  const existing = [];
+  for (let i = 0; i < await maybe(chain.getComponentCount()); i++) {
+    const c = await maybe(chain.getComponentAtIndex(i));
+    existing.push({ c, m: await c.getMatchName(), used: false });
+  }
+  for (const spec of layer.effects || []) {
+    let comp;
+    const ex = existing.find(e => !e.used && e.m === spec.matchName);
+    if (ex) { ex.used = true; comp = ex.c; }
+    else {
+      try {
+        const created = await createEffect(spec);
+        run(project, "Transition Lab: add effect", () => [chain.createAppendComponentAction(created)]);
+        comp = await maybe(chain.getComponentAtIndex(await maybe(chain.getComponentCount()) - 1));
+      } catch (e) { log(`  ! ${e.message}`); continue; }
+    }
+    const cache = {};
+    let keyCount = 0, missing = [];
+    for (const p of spec.params || []) {
+      const param = await resolveParam(comp, p, cache);
+      if (!param) { missing.push(p.name || "#" + p.index); continue; }
+      try { keyCount += await writeParam(project, param, p, ctx); }
+      catch (e) { missing.push(`${p.name} (${e.message})`); }
+    }
+    log(`  + ${spec.displayName || spec.matchName}: ${keyCount} key(s)${missing.length ? " — not set: " + missing.join(", ") : ""}`);
+  }
+}
+
+// ---------- audio ----------
+async function importAudio(project, relPath) {
+  const bin = await getMediaBin(project);
+  const name = relPath.split("/").pop();
+  let item = (await bin.getItems()).find(i => i.name === name);
+  if (item) return item;
+  const data = await lfs.getDataFolder();
+  let file;
+  try { file = await data.getEntry(name); }
+  catch (e) {
+    const res = await fetch(settings.libUrl + relPath);
+    if (!res.ok) throw new Error(`download ${relPath}: HTTP ${res.status}`);
+    file = await data.createFile(name, { overwrite: true });
+    await file.write(await res.arrayBuffer(), { format: uxp.storage.formats.binary });
+  }
+  await project.importFiles([file.nativePath], true, bin, false);
+  item = (await bin.getItems()).find(i => i.name === name);
+  if (!item) throw new Error("couldn't import " + name);
+  return item;
+}
+
+// ---------- insert ----------
+async function insertTransition(id) {
+  const recipe = await loadRecipe(id);
+  const speed = Number($("speed").value) || 1;
+  const t0 = Date.now();
+  const project = await ppro.Project.getActiveProject();
+  if (!project) throw new Error("No open project");
+  const seq = await project.getActiveSequence();
+  if (!seq) throw new Error("No active sequence");
+  const editor = ppro.SequenceEditor.getEditor(seq);
+  const cut = TT.n(await seq.getPlayerPosition());
+  const frameTicks = await frameTicksOf(seq);
+  let w = 1920, h = 1080;
+  try { const r = await seq.getFrameSize(); w = r.width; h = r.height; } catch (e) {}
+
+  log(`\n▶ ${recipe.name} at ${(cut / TPS).toFixed(2)}s, ${speed}×`);
+  const adj = await findAdjustmentLayer(project);
+
+  const spans = recipe.layers.map(L => {
+    const s = (L.start ?? -recipe.durationIn) * speed, e = (L.end ?? recipe.durationOut) * speed;
+    // snap clip edges to whole frames; keys stay exact relative to the cut
+    const a = Math.round((cut + s * TPS) / frameTicks) * frameTicks;
+    const b = Math.round((cut + e * TPS) / frameTicks) * frameTicks;
+    return { s: (a - cut) / TPS, e: (b - cut) / TPS, start: a, dur: Math.max(frameTicks, b - a) };
+  });
+  const from = Math.min(...spans.map(x => x.start)), to = Math.max(...spans.map(x => x.start + x.dur));
+  const vBase = await findFreeTracks(seq, "video", recipe.layers.length, from, to);
+
+  for (let i = 0; i < recipe.layers.length; i++) {
+    const L = recipe.layers[i], sp = spans[i];
+    const item = await place(project, seq, editor, adj, "video", vBase + i, sp.start, sp.dur, frameTicks);
+    try { run(project, "Transition Lab: name", () => [item.createSetNameAction(recipe.name)]); } catch (e) {}
+    const timeBase = settings.seqTime ? sp.start : TT.n(await item.getInPoint());
+    log(` V${vBase + i + 1}: adjustment layer`);
+    await applyEffects(project, item, L, { speed, frameTicks, w, h, timeBase, layerStart: sp.s });
+  }
+
+  if ($("withAudio").checked && recipe.audio && recipe.audio.length) {
+    const aBase = await findFreeTracks(seq, "audio", recipe.audio.length, from, to);
+    for (let i = 0; i < recipe.audio.length; i++) {
+      const a = recipe.audio[i];
+      try {
+        const pi = await importAudio(project, a.file);
+        const start = Math.round((cut + a.t * speed * TPS) / frameTicks) * frameTicks;
+        const durTicks = (a.duration ? a.duration : recipe.durationOut + recipe.durationIn) * TPS;
+        await place(project, seq, editor, pi, "audio", aBase + i, start, durTicks, frameTicks);
+        log(` A${aBase + i + 1}: ${a.file}`);
+      } catch (e) { log(`  ! audio ${a.file}: ${e.message}`); }
+    }
+  }
+  await seq.setPlayerPosition(TT.ticks(cut));
+  log(`✓ done in ${((Date.now() - t0) / 1000).toFixed(1)}s`);
+}
+
+// ---------- library ----------
+async function cacheFolder() { return lfs.getDataFolder(); }
+async function readCache(name) {
+  try { const f = await (await cacheFolder()).getEntry(name); return JSON.parse(await f.read()); } catch (e) { return null; }
+}
+async function writeCache(name, obj) {
+  try { const f = await (await cacheFolder()).createFile(name, { overwrite: true }); await f.write(JSON.stringify(obj)); } catch (e) {}
+}
+
+async function syncLibrary() {
+  $("status").textContent = "Syncing…";
+  try {
+    const res = await fetch(settings.libUrl + "index.json?t=" + Date.now());
+    if (!res.ok) throw new Error("HTTP " + res.status);
+    const index = await res.json();
+    if (index.minPluginVersion && cmpVer(index.minPluginVersion, PLUGIN_VERSION) > 0) {
+      log(`! The library needs plugin ${index.minPluginVersion}; this is ${PLUGIN_VERSION}. Some transitions may not work until you update.`);
+    }
+    await writeCache("index.json", index);
+    library = index.transitions;
+    // drop cached recipes whose version changed
+    const cached = (await readCache("recipes.json")) || {};
+    for (const e of library) if (cached[e.id] && cached[e.id].version !== e.version) delete cached[e.id];
+    recipes = cached;
+    $("status").textContent = `${library.length} transitions · synced ${new Date().toLocaleTimeString()}`;
+  } catch (e) {
+    const index = await readCache("index.json");
+    if (index) { library = index.transitions; recipes = (await readCache("recipes.json")) || {}; }
+    $("status").textContent = `Offline (${e.message}) · ${library.length} cached transitions`;
+  }
+  renderList();
+}
+
+async function loadRecipe(id) {
+  if (recipes[id]) return recipes[id];
+  const entry = library.find(e => e.id === id);
+  if (!entry) throw new Error("Unknown transition " + id);
+  const res = await fetch(settings.libUrl + entry.file + "?v=" + entry.version);
+  if (!res.ok) throw new Error(`download ${entry.file}: HTTP ${res.status}`);
+  const r = await res.json();
+  if (r.schema !== 1) throw new Error(`${r.name} needs a newer Transition Lab`);
+  recipes[id] = r;
+  await writeCache("recipes.json", recipes);
+  return r;
+}
+
+function cmpVer(a, b) {
+  const x = a.split(".").map(Number), y = b.split(".").map(Number);
+  for (let i = 0; i < 3; i++) if ((x[i] || 0) !== (y[i] || 0)) return (x[i] || 0) - (y[i] || 0);
+  return 0;
+}
+
+function renderList() {
+  const q = $("search").value.trim().toLowerCase();
+  const cat = $("category").value;
+  const cats = [...new Set(library.map(e => e.category))].sort();
+  const sel = $("category");
+  if (sel.options.length !== cats.length + 1) {
+    sel.innerHTML = '<option value="">All</option>' + cats.map(c => `<option value="${c}">${c}</option>`).join("");
+    sel.value = cat;
+  }
+  const grid = $("grid");
+  grid.innerHTML = "";
+  for (const e of library) {
+    if (cat && e.category !== cat) continue;
+    const hay = (e.name + " " + e.category + " " + (e.tags || []).join(" ")).toLowerCase();
+    if (q && !hay.includes(q)) continue;
+    const card = document.createElement("div");
+    card.className = "card" + (e.id === selectedId ? " selected" : "");
+    if (e.thumb) { const img = document.createElement("img"); img.src = settings.libUrl + e.thumb + "?v=" + e.version; card.appendChild(img); }
+    const name = document.createElement("div"); name.className = "name"; name.textContent = e.name; card.appendChild(name);
+    const meta = document.createElement("div"); meta.className = "meta";
+    meta.textContent = `${e.category} · ${e.duration.toFixed(2)}s${e.audio && e.audio.length ? " · sound" : ""}`;
+    card.appendChild(meta);
+    card.addEventListener("click", () => { selectedId = e.id; renderList(); });
+    card.addEventListener("dblclick", () => { selectedId = e.id; doInsert(); });
+    grid.appendChild(card);
+  }
+}
+
+async function doInsert() {
+  if (!selectedId) { log("Pick a transition first."); return; }
+  try { await insertTransition(selectedId); }
+  catch (e) { log("✗ " + (e && e.message ? e.message : e)); }
+}
+
+// ---------- tools ----------
+async function exportCatalogue() {
+  log("\nReading effects…");
+  const m = await ppro.VideoFilterFactory.getMatchNames();
+  const d = await ppro.VideoFilterFactory.getDisplayNames();
+  const out = { premiere: uxp.host && uxp.host.version, plugin: PLUGIN_VERSION, exported: new Date().toISOString(), effects: [] };
+  for (let i = 0; i < m.length; i++) {
+    const e = { matchName: m[i], displayName: d[i], params: [] };
+    try {
+      const c = await ppro.VideoFilterFactory.createComponent(m[i]);
+      for (let p = 0; p < await maybe(c.getParamCount()); p++) {
+        const prm = await maybe(c.getParam(p));
+        const rec = { index: p, name: prm.displayName };
+        try { rec.keyframes = await prm.areKeyframesSupported(); } catch (x) {}
+        e.params.push(rec);
+      }
+    } catch (x) { e.error = x.message; }
+    out.effects.push(e);
+  }
+  const file = await lfs.getFileForSaving("effect-catalogue.json", { types: ["json"] });
+  if (!file) return;
+  await file.write(JSON.stringify(out, null, 1));
+  log(`✓ ${out.effects.length} effects saved to ${file.nativePath}`);
+}
+
+// Turn a hand-built adjustment layer into a recipe (playhead = cut). Keyed params are
+// sampled every frame, since UXP can't read bezier handles.
+async function captureSelection() {
+  const project = await ppro.Project.getActiveProject();
+  const seq = await project.getActiveSequence();
+  const sel = await seq.getSelection();
+  const items = await maybe(sel.getTrackItems());
+  const item = items && items[0];
+  if (!item || !item.getComponentChain) throw new Error("Select one video clip on the timeline first");
+  const frameTicks = await frameTicksOf(seq);
+  const cut = TT.n(await seq.getPlayerPosition());
+  const start = TT.n(await item.getStartTime()), end = TT.n(await item.getEndTime()), inPt = TT.n(await item.getInPoint());
+  const sec = t => +((t - cut) / TPS).toFixed(4);
+  let w = 1920, h = 1080;
+  try { const r = await seq.getFrameSize(); w = r.width; h = r.height; } catch (e) {}
+
+  const chain = await item.getComponentChain();
+  const effects = [];
+  for (let c = 0; c < await maybe(chain.getComponentCount()); c++) {
+    const comp = await maybe(chain.getComponentAtIndex(c));
+    const fx = { matchName: await comp.getMatchName(), displayName: await comp.getDisplayName(), params: [] };
+    for (let p = 0; p < await maybe(comp.getParamCount()); p++) {
+      const prm = await maybe(comp.getParam(p));
+      const rec = { name: prm.displayName, index: p };
+      const norm = v => Array.isArray(v) ? (Math.abs(v[0]) > 2 || Math.abs(v[1]) > 2 ? { x: v[0] / w, y: v[1] / h } : { x: v[0], y: v[1] }) : v;
+      try {
+        if (await maybe(prm.isTimeVarying())) {
+          rec.keys = [];
+          for (let t = start; t <= end; t += frameTicks) {
+            const mt = settings.seqTime ? t : inPt + (t - start);
+            rec.keys.push({ t: sec(t), v: norm((await prm.getValueAtTime(TT.ticks(mt))).value) });
+          }
+        } else {
+          rec.value = norm((await prm.getValueAtTime(TT.ticks(inPt))).value);
+        }
+        if ((rec.value && typeof rec.value === "object") || (rec.keys && typeof rec.keys[0].v === "object")) rec.unit = "frame";
+        fx.params.push(rec);
+      } catch (e) { /* unreadable param: skip */ }
+    }
+    effects.push(fx);
+  }
+  const name = (await item.getName()) || "Captured";
+  const id = name.toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/^-|-$/g, "") || "captured";
+  const recipe = { schema: 1, id, version: 1, name, category: "Captured", tags: [], description: "Captured from Premiere.",
+    durationIn: +((cut - start) / TPS).toFixed(4), durationOut: +((end - cut) / TPS).toFixed(4),
+    layers: [{ type: "adjustment", effects }] };
+  const file = await lfs.getFileForSaving(id + ".json", { types: ["json"] });
+  if (!file) return;
+  await file.write(JSON.stringify(recipe, null, 2));
+  log(`✓ captured ${effects.length} effect(s) to ${file.nativePath}. Send it over and it can go in the library.`);
+}
+
+// ---------- wiring ----------
+$("search").addEventListener("input", renderList);
+$("category").addEventListener("change", renderList);
+$("insert").addEventListener("click", doInsert);
+$("sync").addEventListener("click", syncLibrary);
+$("catalogue").addEventListener("click", () => exportCatalogue().catch(e => log("✗ " + e.message)));
+$("capture").addEventListener("click", () => captureSelection().catch(e => log("✗ " + e.message)));
+$("clearLog").addEventListener("click", () => { $("log").textContent = ""; });
+$("seqTime").checked = settings.seqTime;
+$("seqTime").addEventListener("change", e => { settings.seqTime = e.target.checked; });
+$("libUrl").value = settings.libUrl;
+$("libUrl").addEventListener("change", e => { settings.libUrl = e.target.value.trim() || DEFAULT_LIB; syncLibrary(); });
+
+syncLibrary();

@@ -1,0 +1,98 @@
+{
+  "schema": 1,
+  "version": 1,
+  "id": "zoom-punch",
+  "name": "Zoom Punch",
+  "category": "Zoom",
+  "tags": [
+    "zoom",
+    "punch",
+    "fast",
+    "impact"
+  ],
+  "description": "Punches into the centre of the outgoing shot and snaps back out of the incoming one, with motion blur.",
+  "durationIn": 0.35,
+  "durationOut": 0.35,
+  "layers": [
+    {
+      "type": "adjustment",
+      "effects": [
+        {
+          "matchName": "AE.ADBE Geometry2",
+          "displayName": "Transform",
+          "params": [
+            {
+              "name": "Uniform Scale",
+              "index": 2,
+              "value": true
+            },
+            {
+              "name": "Scale",
+              "aliases": [
+                "Scale Height"
+              ],
+              "index": 3,
+              "keys": [
+                {
+                  "t": -0.35,
+                  "v": 100,
+                  "ease": "easeInExpo"
+                },
+                {
+                  "t": 0,
+                  "v": 320,
+                  "ease": "easeOutExpo"
+                },
+                {
+                  "t": 0.35,
+                  "v": 100
+                }
+              ]
+            },
+            {
+              "name": "Use Composition's Shutter Angle",
+              "index": 9,
+              "value": false
+            },
+            {
+              "name": "Shutter Angle",
+              "index": 10,
+              "value": 360
+            }
+          ]
+        },
+        {
+          "matchName": "AE.ADBE Gaussian Blur 2",
+          "displayName": "Gaussian Blur",
+          "params": [
+            {
+              "name": "Repeat Edge Pixels",
+              "index": 2,
+              "value": true
+            },
+            {
+              "name": "Blurriness",
+              "index": 0,
+              "keys": [
+                {
+                  "t": -0.35,
+                  "v": 0,
+                  "ease": "easeInQuad"
+                },
+                {
+                  "t": 0,
+                  "v": 12,
+                  "ease": "easeOutQuad"
+                },
+                {
+                  "t": 0.35,
+                  "v": 0
+                }
+              ]
+            }
+          ]
+        }
+      ]
+    }
+  ]
+}

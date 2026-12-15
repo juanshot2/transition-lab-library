@@ -1,0 +1,26 @@
+{
+  "manifestVersion": 5,
+  "id": "com.transitionlab.panel",
+  "name": "Transition Lab",
+  "version": "0.2.0",
+  "main": "index.html",
+  "host": {
+    "app": "premierepro",
+    "minVersion": "25.6.0"
+  },
+  "entrypoints": [
+    {
+      "type": "panel",
+      "id": "transitionLabPanel",
+      "label": { "default": "Transition Lab" },
+      "minimumSize": { "width": 260, "height": 320 },
+      "maximumSize": { "width": 2000, "height": 2000 },
+      "preferredDockedSize": { "width": 340, "height": 620 },
+      "preferredFloatingSize": { "width": 380, "height": 660 }
+    }
+  ],
+  "requiredPermissions": {
+    "localFileSystem": "request",
+    "network": { "domains": ["https://raw.githubusercontent.com"] }
+  }
+}

@@ -1,0 +1,95 @@
+{
+  "schema": 1,
+  "minPluginVersion": "0.2.0",
+  "updated": "2026-12-15T12:07:49.385Z",
+  "transitions": [
+    {
+      "id": "slide-up",
+      "name": "Slide Up",
+      "category": "Slide",
+      "tags": [
+        "slide",
+        "vertical",
+        "whip"
+      ],
+      "description": "Vertical whip: the frame wraps upwards with directional blur.",
+      "version": 1,
+      "duration": 0.6,
+      "file": "transitions/slide-up.json",
+      "thumb": "thumbs/slide-up.png",
+      "preview": "previews/slide-up.mp4",
+      "audio": []
+    },
+    {
+      "id": "spin",
+      "name": "Spin",
+      "category": "Spin",
+      "tags": [
+        "spin",
+        "rotate",
+        "twist"
+      ],
+      "description": "A full 360° spin through the cut, scaled up to hide the corners, with motion blur.",
+      "version": 2,
+      "duration": 0.8,
+      "file": "transitions/spin.json",
+      "thumb": "thumbs/spin.png",
+      "preview": "previews/spin.mp4",
+      "audio": []
+    },
+    {
+      "id": "whip-left",
+      "name": "Whip Left",
+      "category": "Whip",
+      "tags": [
+        "whip",
+        "pan",
+        "swish",
+        "fast"
+      ],
+      "description": "Whip pan to the left: the frame wraps sideways with heavy directional blur.",
+      "version": 1,
+      "duration": 0.6,
+      "file": "transitions/whip-left.json",
+      "thumb": "thumbs/whip-left.png",
+      "preview": "previews/whip-left.mp4",
+      "audio": []
+    },
+    {
+      "id": "whip-right",
+      "name": "Whip Right",
+      "category": "Whip",
+      "tags": [
+        "whip",
+        "pan",
+        "swish",
+        "fast"
+      ],
+      "description": "Whip pan to the right: the frame wraps sideways with heavy directional blur.",
+      "version": 1,
+      "duration": 0.6,
+      "file": "transitions/whip-right.json",
+      "thumb": "thumbs/whip-right.png",
+      "preview": "previews/whip-right.mp4",
+      "audio": []
+    },
+    {
+      "id": "zoom-punch",
+      "name": "Zoom Punch",
+      "category": "Zoom",
+      "tags": [
+        "zoom",
+        "punch",
+        "fast",
+        "impact"
+      ],
+      "description": "Punches into the centre of the outgoing shot and snaps back out of the incoming one, with motion blur.",
+      "version": 1,
+      "duration": 0.7,
+      "file": "transitions/zoom-punch.json",
+      "thumb": "thumbs/zoom-punch.png",
+      "preview": "previews/zoom-punch.mp4",
+      "audio": []
+    }
+  ]
+}
