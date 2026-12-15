@@ -6,9 +6,9 @@ This repo is the live library for the **GRAPS Transitions** Premiere Pro panel (
 
 1. Write `transitions/<id>.json` (format below). The `id` is kebab-case and matches the file name.
 2. Run `node tools/build.js --check` and fix anything it reports.
-3. Run `python3 tools/render_preview.py <id>` (needs opencv-python and ffmpeg). It writes `sprites/<id>.jpg` and `.json` (the panel's animated preview), plus `previews/<id>.gif` and `.mp4`. Look at the sprite sheet or a few frames of the MP4. Check for black corners or edges, a jump at the cut, and the motion reading clearly. Fix the recipe and render again.
+3. Run `python3 tools/render_preview.py <id>` (needs opencv-python and ffmpeg). It writes `frames/<id>/NNN.jpg` + `meta.json` (the panel's hover preview), plus `previews/<id>.gif` and `.mp4` (the panel plays the MP4 where Premiere supports video). Look at a few of the frames. Check for black corners or edges, a jump at the cut, and the motion reading clearly. Fix the recipe and render again.
 4. Run `node tools/build.js` to regenerate `index.json`.
-5. Commit the recipe, sprite, previews and `index.json` together. Also add a row to the README preview table: `Add <Name> transition`. Push to `main`.
+5. Commit the recipe, frames, previews and `index.json` together. Also add a row to the README preview table: `Add <Name> transition`. Push to `main`.
 6. Tell Ash it's live. They click **Sync library** in the panel. The preview is an approximation, so ask them to check it once in Premiere.
 
 To change an existing transition, edit it in place and bump `version`. Panels re-download recipes whose version changed.
@@ -71,7 +71,7 @@ To change an existing transition, edit it in place and bump `version`. Panels re
 ```
 transitions/   recipes (source of truth)
 previews/      GIF + MP4 previews for README and sharing (rendered)
-sprites/       sprite sheet + meta per transition: the panel's hover preview (rendered)
+frames/        per-frame JPEGs + meta.json: the panel's hover preview (rendered). Don't go back to a sprite sheet: Premiere's panel engine glitches when a big image is repositioned every frame.
 sfx/           audio used by recipes
 catalog/       effect catalogue exported from Premiere
 plugin/        the UXP panel (manifest.json, index.html, main.js, easing.js, pako gzip)

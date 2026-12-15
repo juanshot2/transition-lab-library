@@ -6,26 +6,26 @@
 </head>
 <body>
   <div id="app">
-    <header class="top">
-      <img class="logo" src="icons/logo.svg">
+    <div class="top">
+      <img class="logo" src="icons/logo@2x.png">
       <div class="brand"><span class="brand-strong">GRAPS</span> Transitions</div>
       <div class="spacer"></div>
-      <div class="icon-btn" id="openSettings" title="Settings"><img src="icons/gear.svg"></div>
-    </header>
+      <div class="icon-btn" id="openSettings" title="Settings"><img src="icons/gear@2x.png"></div>
+    </div>
 
     <div class="search">
-      <img class="search-icon" src="icons/search.svg">
+      <img class="search-icon" src="icons/search@2x.png">
       <input type="text" id="search" placeholder="Search transitions">
       <div class="kbd">/</div>
     </div>
 
-    <nav class="tabs">
+    <div class="tabs">
       <div class="tab active" data-tab="all">All</div>
       <div class="tab" data-tab="favs">Favourites</div>
       <div class="tab" data-tab="recent">Recent</div>
       <div class="spacer"></div>
       <div class="count" id="count"></div>
-    </nav>
+    </div>
 
     <div class="filters">
       <select id="category"><option value="">All categories</option></select>
@@ -39,22 +39,22 @@
     <div id="grid"></div>
     <div id="empty" class="empty hidden"></div>
 
-    <footer class="bottom">
-      <div class="duration">
+    <div class="bottom">
+      <div class="duration" id="durationRow">
         <span class="label">Duration</span>
         <input type="range" id="duration" min="4" max="60" step="1" value="15">
         <div class="pill" id="durationLabel">15 frames</div>
       </div>
       <div class="apply" id="apply"><span id="applyLabel">Apply at playhead</span><span class="enter">↵</span></div>
       <div class="toast" id="toast"></div>
-    </footer>
+    </div>
   </div>
 
   <div id="settings" class="drawer hidden">
     <div class="drawer-head">
       <div class="drawer-title">Settings</div>
       <div class="spacer"></div>
-      <div class="icon-btn" id="closeSettings"><img src="icons/close.svg"></div>
+      <div class="icon-btn" id="closeSettings"><img src="icons/close@2x.png"></div>
     </div>
     <div class="drawer-body">
       <div class="section">Applying</div>
@@ -66,6 +66,13 @@
         </select>
       </div>
       <div class="row"><span>Include sound effects</span><input type="checkbox" id="withAudio" checked></div>
+      <div class="row"><span>Preview style</span>
+        <select id="previewStyle">
+          <option value="auto">Auto</option>
+          <option value="video">Video</option>
+          <option value="frames">Frames</option>
+        </select>
+      </div>
       <div class="row"><span>Keyframes use sequence time</span><input type="checkbox" id="seqTime"></div>
 
       <div class="section">Library</div>

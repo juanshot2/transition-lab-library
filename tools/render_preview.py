@@ -15,7 +15,7 @@ import cv2
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 W, H, FPS = 640, 360, 25
 PAD = 0.45  # seconds of plain footage either side
-SPRITE_W, SPRITE_H, SPRITE_COLS = 256, 144, 8
+FRAME_W, FRAME_H = 320, 180
 
 # ---------- easing (mirrors plugin/easing.js) ----------
 def _p(k):
@@ -231,7 +231,7 @@ def render(rid):
     recipe = json.load(open(os.path.join(ROOT, "transitions", rid + ".json")))
     t0, t1 = -recipe["durationIn"] - PAD, recipe["durationOut"] + PAD
     n = int(round((t1 - t0) * FPS))
-    for d in ("previews", "sprites"):
+    for d in ("previews", "frames"):
         os.makedirs(os.path.join(ROOT, d), exist_ok=True)
     warned, frames = set(), []
     for i in range(n):
@@ -252,20 +252,22 @@ def render(rid):
                     "fps=20,scale=320:-1:flags=lanczos,split[a][b];[a]palettegen=max_colors=96[p];[b][p]paletteuse=dither=bayer:bayer_scale=4",
                     "-loop", "0", gif], check=True)
 
-    # Sprite sheet (panel): every frame in a grid, one JPEG
-    rows = (n + SPRITE_COLS - 1) // SPRITE_COLS
-    sheet = np.zeros((rows * SPRITE_H, SPRITE_COLS * SPRITE_W, 3), np.uint8)
+    # Individual frames (panel): the panel preloads these and flips between them,
+    # which Premiere's panel engine redraws cleanly (moving a big sprite sheet glitches).
+    fdir = os.path.join(ROOT, "frames", rid)
+    os.makedirs(fdir, exist_ok=True)
+    for old in os.listdir(fdir): os.remove(os.path.join(fdir, old))
+    total = 0
     for i, f in enumerate(frames):
-        r, c = divmod(i, SPRITE_COLS)
-        sheet[r * SPRITE_H:(r + 1) * SPRITE_H, c * SPRITE_W:(c + 1) * SPRITE_W] = cv2.resize(f, (SPRITE_W, SPRITE_H), interpolation=cv2.INTER_AREA)
-    sp = os.path.join(ROOT, "sprites", rid + ".jpg")
-    cv2.imwrite(sp, sheet, [cv2.IMWRITE_JPEG_QUALITY, 60, cv2.IMWRITE_JPEG_PROGRESSIVE, 1])
-    # poster: the frame just before the cut, mid-motion, so the still reads as the transition
-    poster = max(0, cut_index - 1)
-    meta = {"frames": n, "cols": SPRITE_COLS, "w": SPRITE_W, "h": SPRITE_H, "fps": FPS, "poster": poster}
-    json.dump(meta, open(os.path.join(ROOT, "sprites", rid + ".json"), "w"))
+        p = os.path.join(fdir, f"{i:03d}.jpg")
+        cv2.imwrite(p, cv2.resize(f, (FRAME_W, FRAME_H), interpolation=cv2.INTER_AREA), [cv2.IMWRITE_JPEG_QUALITY, 68])
+        total += os.path.getsize(p)
+    poster = max(0, cut_index - 1)  # just before the cut, mid-motion
+    meta = {"frames": n, "w": FRAME_W, "h": FRAME_H, "fps": FPS, "poster": poster}
+    json.dump(meta, open(os.path.join(fdir, "meta.json"), "w"))
+    sp = fdir
     kb = lambda p: os.path.getsize(p) // 1024
-    print(f"✓ {rid}: {n} frames · sprite {kb(sp)} KB · gif {kb(gif)} KB · mp4 {kb(mp4)} KB")
+    print(f"✓ {rid}: {n} frames · {total // 1024} KB of frames · gif {kb(gif)} KB · mp4 {kb(mp4)} KB")
 
 if __name__ == "__main__":
     import argparse

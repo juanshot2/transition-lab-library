@@ -15,7 +15,7 @@ const TPS = 254016000000;            // Premiere ticks per second
 const CLIP = 1;                       // Constants.TrackItemType.Clip
 const DEFAULT_LIB = "https://raw.githubusercontent.com/juanshot2/transition-lab-library/main/";
 const MEDIA_BIN = "Transition Lab Media";
-const PLUGIN_VERSION = "0.4.0";
+const PLUGIN_VERSION = "0.4.1";
 const TEMPLATE_SEQ = "TL Template Sequence";
 
 const $ = id => document.getElementById(id);
@@ -500,14 +500,15 @@ function renderCategories() {
 
 function cardWidth() {
   const g = $("grid");
-  const avail = (g.clientWidth || 320) - 24;             // padding + scrollbar
-  const cols = avail > 560 ? 4 : avail > 380 ? 3 : 2;
-  return { cols, w: Math.floor(avail / cols) - 6 };
+  const avail = (g.clientWidth || 320) - 26;             // padding + scrollbar
+  const cols = avail > 620 ? 4 : avail > 400 ? 3 : 2;
+  return { cols, w: Math.floor(avail / cols) - 8 };
 }
 
-const cards = new Map(); // id -> { el, img, entry, w, h }
+const cards = new Map(); // id -> card state
 
 function renderGrid() {
+  stopPreview();
   const grid = $("grid");
   grid.innerHTML = "";
   cards.clear();
@@ -520,9 +521,12 @@ function renderGrid() {
     empty.classList.remove("hidden");
   } else empty.classList.add("hidden");
 
-  const { w } = cardWidth();
+  // Rows are built by hand: Premiere's panel engine doesn't wrap flex items reliably.
+  const { cols, w } = cardWidth();
   const h = Math.round(w * 9 / 16);
-  for (const e of list) {
+  let row = null;
+  list.forEach((e, i) => {
+    if (i % cols === 0) { row = document.createElement("div"); row.className = "grid-row"; grid.appendChild(row); }
     const card = document.createElement("div");
     card.className = "card" + (e.id === selectedId ? " selected" : "");
     card.style.width = w + "px";
@@ -530,15 +534,12 @@ function renderGrid() {
     thumb.className = "thumb";
     thumb.style.width = w + "px";
     thumb.style.height = h + "px";
-    let img = null;
-    if (e.sprite) {
-      img = document.createElement("img");
-      img.className = "sprite";
-      const rows = Math.ceil(e.sprite.frames / e.sprite.cols);
-      img.style.width = (e.sprite.cols * w) + "px";
-      img.style.height = (rows * h) + "px";
-      img.src = settings.libUrl + e.sprite.file + "?v=" + e.version;
-      thumb.appendChild(img);
+    if (e.frames) {
+      const poster = document.createElement("img");
+      poster.className = "poster";
+      poster.style.width = w + "px"; poster.style.height = h + "px";
+      poster.src = frameUrl(e, e.frames.poster);
+      thumb.appendChild(poster);
     }
     const badge = document.createElement("div");
     badge.className = "badge";
@@ -547,7 +548,7 @@ function renderGrid() {
     const star = document.createElement("div");
     star.className = "star";
     const si = document.createElement("img");
-    si.src = favs.has(e.id) ? "icons/star-on.svg" : "icons/star.svg";
+    si.src = favs.has(e.id) ? "icons/star-on@2x.png" : "icons/star@2x.png";
     star.appendChild(si);
     star.addEventListener("click", ev => { ev.stopPropagation(); toggleFav(e.id); });
     thumb.appendChild(star);
@@ -559,44 +560,121 @@ function renderGrid() {
 
     card.addEventListener("click", () => select(e.id));
     card.addEventListener("dblclick", () => { select(e.id); doInsert(); });
-    const enter = () => { ui.hoverId = e.id; };
-    const leave = () => { if (ui.hoverId === e.id) { ui.hoverId = null; showFrame(cards.get(e.id), null); } };
+    const enter = () => { if (ui.hoverId !== e.id) { ui.hoverId = e.id; syncPreview(); } };
+    const leave = () => { if (ui.hoverId === e.id) { ui.hoverId = null; syncPreview(); } };
     card.addEventListener("mouseenter", enter); card.addEventListener("mouseover", enter);
     card.addEventListener("mouseleave", leave);
-    grid.appendChild(card);
-    const c = { el: card, img, entry: e, w, h, frame: 0 };
-    cards.set(e.id, c);
-    showFrame(c, null);
-  }
+    row.appendChild(card);
+    cards.set(e.id, { el: card, thumb, entry: e, w, h, stack: null, video: null, frame: 0 });
+  });
+  syncPreview();
 }
 
-// Sprite playback: one timer drives whichever card is hovered, otherwise the selected one.
-function showFrame(c, f) {
-  if (!c || !c.img) return;
-  const s = c.entry.sprite;
-  const frame = f === null ? s.poster : f;
-  const col = frame % s.cols, row = Math.floor(frame / s.cols);
-  c.img.style.left = (-col * c.w) + "px";
-  c.img.style.top = (-row * c.h) + "px";
+function frameUrl(e, i) {
+  return settings.libUrl + e.frames.dir + String(i).padStart(3, "0") + ".jpg?v=" + e.version;
 }
-let lastPlaying = null;
-setInterval(() => {
-  const id = ui.hoverId || selectedId;
-  const c = cards.get(id);
-  if (lastPlaying && lastPlaying !== id) showFrame(cards.get(lastPlaying), null);
-  lastPlaying = id;
-  if (!c || !c.img) return;
-  c.frame = (c.frame + 1) % c.entry.sprite.frames;
-  showFrame(c, c.frame);
-}, 40);
+
+// ---------- previews ----------
+// One card plays at a time: the hovered one, otherwise the selected one.
+// "video" overlays the MP4; "frames" preloads the frame JPEGs as a stack of images and
+// shows one at a time. Auto tries video once and falls back to frames if it doesn't play.
+let videoOK = null;           // null = untested, true/false after the first try
+let playing = null;           // card state currently playing
+let timer = null;
+
+function previewStyle() {
+  const pref = store.get("tl.preview", "auto");
+  if (pref === "video") return "video";
+  if (pref === "frames") return "frames";
+  return videoOK === false ? "frames" : "video";
+}
+
+function stopPreview() {
+  if (timer) { clearInterval(timer); timer = null; }
+  if (playing) {
+    if (playing.stack) playing.stack.style.display = "none";
+    if (playing.video) { try { playing.video.pause(); } catch (e) {} playing.video.style.display = "none"; }
+  }
+  playing = null;
+}
+
+function syncPreview() {
+  const c = cards.get(ui.hoverId || selectedId);
+  if (c === playing) return;
+  stopPreview();
+  if (!c || !c.entry.frames) return;
+  playing = c;
+  if (previewStyle() === "video" && c.entry.preview) playVideo(c);
+  else playFrames(c);
+}
+
+function playVideo(c) {
+  if (!c.video) {
+    let v;
+    try { v = document.createElement("video"); } catch (e) { v = null; }
+    if (!v || typeof v.play !== "function") { videoOK = false; return playFrames(c); }
+    v.muted = true; v.loop = true; v.autoplay = true;
+    v.setAttribute("muted", ""); v.setAttribute("loop", ""); v.setAttribute("playsinline", "");
+    v.style.width = c.w + "px"; v.style.height = c.h + "px";
+    v.src = settings.libUrl + c.entry.preview + "?v=" + c.entry.version;
+    c.thumb.insertBefore(v, c.thumb.children[1] || null);
+    c.video = v;
+    if (videoOK === null) {
+      let ok = false;
+      v.addEventListener("playing", () => { ok = true; videoOK = true; });
+      v.addEventListener("timeupdate", () => { ok = true; videoOK = true; });
+      v.addEventListener("error", () => { if (!ok) fallback(); });
+      setTimeout(() => { if (!ok) fallback(); }, 2500);
+      const fallback = () => {
+        if (videoOK) return;
+        videoOK = false;
+        log("video previews unavailable here; using frames");
+        if (c.video) { c.video.remove(); c.video = null; }
+        if (playing === c) { playing = null; syncPreview(); }
+      };
+    }
+  }
+  c.video.style.display = "block";
+  try { c.video.currentTime = 0; const p = c.video.play(); if (p && p.catch) p.catch(() => {}); } catch (e) {}
+}
+
+function playFrames(c) {
+  const f = c.entry.frames;
+  if (!c.stack) {
+    const stack = document.createElement("div");
+    stack.className = "stack";
+    stack.style.width = c.w + "px"; stack.style.height = c.h + "px";
+    c.imgs = [];
+    for (let i = 0; i < f.frames; i++) {
+      const im = document.createElement("img");
+      im.className = "frame";
+      im.style.width = c.w + "px"; im.style.height = c.h + "px";
+      im.style.display = "none";
+      im.src = frameUrl(c.entry, i);
+      stack.appendChild(im);
+      c.imgs.push(im);
+    }
+    c.thumb.insertBefore(stack, c.thumb.children[1] || null);
+    c.stack = stack;
+  }
+  c.stack.style.display = "block";
+  c.imgs[c.frame].style.display = "block";
+  timer = setInterval(() => {
+    const prev = c.frame;
+    c.frame = (c.frame + 1) % f.frames;
+    c.imgs[c.frame].style.display = "block";
+    c.imgs[prev].style.display = "none";
+  }, Math.round(1000 / f.fps));
+}
 
 function select(id) {
   if (selectedId === id) return;
   const prev = cards.get(selectedId);
-  if (prev) { prev.el.className = "card"; showFrame(prev, null); }
+  if (prev) prev.el.className = "card";
   selectedId = id;
   const c = cards.get(id);
-  if (c) { c.el.className = "card selected"; c.frame = 0; }
+  if (c) c.el.className = "card selected";
+  syncPreview();
   updateDuration(true);
 }
 
@@ -622,9 +700,9 @@ async function updateDuration(reset) {
   await refreshFps();
   const n = naturalFrames();
   const sl = $("duration");
-  sl.min = String(Math.max(2, Math.round(n * 0.4)));
-  sl.max = String(Math.round(n * 2.5));
-  if (reset) sl.value = String(n);
+  const lo = Math.max(2, Math.round(n * 0.4)), hi = Math.round(n * 2.5);
+  sl.setAttribute("min", String(lo)); sl.setAttribute("max", String(hi)); sl.min = lo; sl.max = hi;
+  if (reset) { sl.setAttribute("value", String(n)); sl.value = n; }
   showDuration();
 }
 function showDuration() {
@@ -762,6 +840,10 @@ $("clearLog").addEventListener("click", () => { $("log").textContent = ""; });
 $("seqTime").checked = settings.seqTime;
 $("seqTime").addEventListener("change", e => { settings.seqTime = e.target.checked; });
 $("mode").value = store.get("tl.mode", "auto");
+$("sort").value = store.get("tl.sort", "newest");
+$("sort").addEventListener("change", e => store.set("tl.sort", e.target.value));
+$("previewStyle").value = store.get("tl.preview", "auto");
+$("previewStyle").addEventListener("change", e => { store.set("tl.preview", e.target.value); videoOK = null; renderGrid(); });
 $("mode").addEventListener("change", e => store.set("tl.mode", e.target.value));
 $("libUrl").value = settings.libUrl;
 $("libUrl").addEventListener("change", e => { settings.libUrl = e.target.value.trim() || DEFAULT_LIB; syncLibrary(); });

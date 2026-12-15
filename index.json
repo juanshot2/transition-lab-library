@@ -1,7 +1,7 @@
 {
   "schema": 1,
   "minPluginVersion": "0.4.0",
-  "updated": "2026-12-15T12:48:47.063Z",
+  "updated": "2026-12-15T12:54:42.576Z",
   "transitions": [
     {
       "id": "slide-up",
@@ -16,12 +16,11 @@
       "version": 1,
       "duration": 0.6,
       "file": "transitions/slide-up.json",
-      "sprite": {
-        "file": "sprites/slide-up.jpg",
+      "frames": {
+        "dir": "frames/slide-up/",
         "frames": 38,
-        "cols": 8,
-        "w": 256,
-        "h": 144,
+        "w": 320,
+        "h": 180,
         "fps": 25,
         "poster": 18
       },
@@ -43,12 +42,11 @@
       "version": 2,
       "duration": 0.8,
       "file": "transitions/spin.json",
-      "sprite": {
-        "file": "sprites/spin.jpg",
+      "frames": {
+        "dir": "frames/spin/",
         "frames": 43,
-        "cols": 8,
-        "w": 256,
-        "h": 144,
+        "w": 320,
+        "h": 180,
         "fps": 25,
         "poster": 20
       },
@@ -71,12 +69,11 @@
       "version": 1,
       "duration": 0.6,
       "file": "transitions/whip-left.json",
-      "sprite": {
-        "file": "sprites/whip-left.jpg",
+      "frames": {
+        "dir": "frames/whip-left/",
         "frames": 38,
-        "cols": 8,
-        "w": 256,
-        "h": 144,
+        "w": 320,
+        "h": 180,
         "fps": 25,
         "poster": 18
       },
@@ -99,12 +96,11 @@
       "version": 1,
       "duration": 0.6,
       "file": "transitions/whip-right.json",
-      "sprite": {
-        "file": "sprites/whip-right.jpg",
+      "frames": {
+        "dir": "frames/whip-right/",
         "frames": 38,
-        "cols": 8,
-        "w": 256,
-        "h": 144,
+        "w": 320,
+        "h": 180,
         "fps": 25,
         "poster": 18
       },
@@ -127,12 +123,11 @@
       "version": 1,
       "duration": 0.7,
       "file": "transitions/zoom-punch.json",
-      "sprite": {
-        "file": "sprites/zoom-punch.jpg",
+      "frames": {
+        "dir": "frames/zoom-punch/",
         "frames": 40,
-        "cols": 8,
-        "w": 256,
-        "h": 144,
+        "w": 320,
+        "h": 180,
         "fps": 25,
         "poster": 19
       },

@@ -67,14 +67,14 @@ for (const f of files) {
   validate(r, f);
   if (ids.has(r.id)) err(r.id, "duplicate id");
   ids.add(r.id);
-  const sprite = `sprites/${r.id}.jpg`, spriteMeta = path.join(ROOT, `sprites/${r.id}.json`);
+  const framesMeta = path.join(ROOT, `frames/${r.id}/meta.json`);
   const preview = `previews/${r.id}.mp4`, gif = `previews/${r.id}.gif`;
   entries.push({
     id: r.id, name: r.name, category: r.category, tags: r.tags || [], description: r.description,
     version: r.version, duration: +(r.durationIn + r.durationOut).toFixed(3),
     file: `transitions/${f}`,
-    sprite: fs.existsSync(path.join(ROOT, sprite)) && fs.existsSync(spriteMeta)
-      ? { file: sprite, ...JSON.parse(fs.readFileSync(spriteMeta, "utf8")) } : null,
+    frames: fs.existsSync(framesMeta)
+      ? { dir: `frames/${r.id}/`, ...JSON.parse(fs.readFileSync(framesMeta, "utf8")) } : null,
     preview: fs.existsSync(path.join(ROOT, preview)) ? preview : null,
     gif: fs.existsSync(path.join(ROOT, gif)) ? gif : null,
     added: r.added || null,

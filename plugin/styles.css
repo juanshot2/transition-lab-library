@@ -6,7 +6,7 @@ body { margin: 0; padding: 0; background: #1B1B1E; color: #E9E9EC; font-family: 
 .hidden { display: none !important; }
 
 /* header */
-.top { display: flex; align-items: center; padding: 14px 14px 10px; }
+.top { display: flex; flex-direction: row; align-items: center; padding: 14px 14px 10px; }
 .logo { width: 24px; height: 17px; margin-right: 9px; }
 .brand { font-size: 17px; color: #E9E9EC; letter-spacing: 0.2px; }
 .brand-strong { font-weight: 800; }
@@ -16,7 +16,7 @@ body { margin: 0; padding: 0; background: #1B1B1E; color: #E9E9EC; font-family: 
 
 /* search */
 .search { position: relative; margin: 2px 14px 10px; }
-.search input[type=text] { width: 100%; box-sizing: border-box; height: 34px; padding: 0 36px 0 34px; border-radius: 9px;
+.search input[type=text] { width: 100%; display: block; box-sizing: border-box; height: 34px; padding: 0 36px 0 34px; border-radius: 9px;
   background-color: #242428; border: 1px solid #34343A; color: #E9E9EC; font-size: 12.5px; }
 .search input[type=text]:focus { border-color: #3EE6A0; }
 .search-icon { position: absolute; left: 11px; top: 9px; width: 16px; height: 16px; }
@@ -24,25 +24,27 @@ body { margin: 0; padding: 0; background: #1B1B1E; color: #E9E9EC; font-family: 
   color: #9A9AA2; font-size: 11px; text-align: center; line-height: 20px; }
 
 /* tabs */
-.tabs { display: flex; align-items: flex-end; margin: 0 14px; border-bottom: 1px solid #2A2A30; }
+.tabs { display: flex; flex-direction: row; align-items: flex-end; margin: 0 14px; border-bottom: 1px solid #2A2A30; }
 .tab { padding: 6px 2px 8px; margin-right: 18px; color: #8B8B93; font-size: 12.5px; border-bottom: 2px solid transparent; }
 .tab:hover { color: #C9C9CF; }
 .tab.active { color: #FFFFFF; border-bottom-color: #3EE6A0; }
 .count { color: #6E6E76; font-size: 11px; padding-bottom: 9px; }
 
 /* filters */
-.filters { display: flex; margin: 10px 14px 4px; }
+.filters { display: flex; flex-direction: row; margin: 10px 14px 4px; }
 .filters select { flex: 1; margin-right: 8px; }
 .filters select:last-child { margin-right: 0; flex: 0.7; }
 select, input[type=text] { background-color: #242428; color: #E9E9EC; border: 1px solid #34343A; border-radius: 8px; height: 28px; font-size: 12px; padding: 0 8px; }
 
 /* grid */
-#grid { flex: 1; overflow-y: auto; padding: 8px 10px 8px 14px; display: flex; flex-wrap: wrap; align-content: flex-start; }
+#grid { flex: 1; overflow-y: auto; padding: 8px 8px 8px 14px; display: flex; flex-direction: column; }
+.grid-row { display: flex; flex-direction: row; }
 .card { margin: 0 6px 12px 0; }
 .thumb { position: relative; overflow: hidden; border-radius: 9px; background-color: #26262B; border: 2px solid transparent; }
 .card:hover .thumb { border-color: #3A3A42; }
 .card.selected .thumb { border-color: #3EE6A0; }
-.thumb .sprite { position: absolute; left: 0; top: 0; }
+.thumb .poster, .thumb .frame, .thumb video { position: absolute; left: 0; top: 0; }
+.thumb .stack { position: absolute; left: 0; top: 0; }
 .star { position: absolute; right: 6px; top: 6px; width: 22px; height: 22px; display: flex; align-items: center; justify-content: center; }
 .star img { width: 16px; height: 16px; }
 .badge { position: absolute; left: 6px; bottom: 6px; padding: 1px 6px; border-radius: 5px; background-color: rgba(0,0,0,0.55); color: #E9E9EC; font-size: 10px; }
@@ -51,8 +53,8 @@ select, input[type=text] { background-color: #242428; color: #E9E9EC; border: 1p
 .empty { color: #6E6E76; text-align: center; padding: 30px 20px; }
 
 /* footer */
-.bottom { padding: 10px 14px 14px; border-top: 1px solid #2A2A30; background-color: #1B1B1E; }
-.duration { display: flex; align-items: center; margin-bottom: 10px; }
+.bottom { display: flex; flex-direction: column; padding: 10px 14px 14px; border-top: 1px solid #2A2A30; background-color: #1B1B1E; }
+.duration { display: flex; flex-direction: row; align-items: center; margin-bottom: 10px; }
 .duration .label { color: #C9C9CF; font-size: 12.5px; margin-right: 12px; }
 .duration input { flex: 1; accent-color: #3EE6A0; }
 .pill { margin-left: 12px; min-width: 66px; padding: 5px 8px; border-radius: 7px; background-color: #242428; border: 1px solid #34343A; text-align: center; color: #E9E9EC; }
