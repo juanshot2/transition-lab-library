@@ -1,14 +1,14 @@
-# Transition Lab library: guide for adding transitions
+# GRAPS Transitions library: guide for adding transitions
 
-This repo is the live library for the **Transition Lab** Premiere Pro panel (UXP, in `plugin/`). Everything pushed to `main` reaches every user the next time their panel syncs. Treat `main` as production.
+This repo is the live library for the **GRAPS Transitions** Premiere Pro panel (formerly Transition Lab) (UXP, in `plugin/`). Everything pushed to `main` reaches every user the next time their panel syncs. Treat `main` as production.
 
 ## Adding a transition
 
 1. Write `transitions/<id>.json` (format below). The `id` is kebab-case and matches the file name.
 2. Run `node tools/build.js --check` and fix anything it reports.
-3. Run `python3 tools/render_preview.py <id>` (needs opencv-python and ffmpeg). Open `thumbs/<id>.png` and look at it, or extract a few frames from `previews/<id>.mp4`. Check for black corners or edges, a jump at the cut, and the motion reading clearly. Fix the recipe and render again.
+3. Run `python3 tools/render_preview.py <id>` (needs opencv-python and ffmpeg). It writes `sprites/<id>.jpg` and `.json` (the panel's animated preview), plus `previews/<id>.gif` and `.mp4`. Look at the sprite sheet or a few frames of the MP4. Check for black corners or edges, a jump at the cut, and the motion reading clearly. Fix the recipe and render again.
 4. Run `node tools/build.js` to regenerate `index.json`.
-5. Commit the recipe, preview, thumb and `index.json` together: `Add <Name> transition`. Push to `main`.
+5. Commit the recipe, sprite, previews and `index.json` together. Also add a row to the README preview table: `Add <Name> transition`. Push to `main`.
 6. Tell Ash it's live. They click **Sync library** in the panel. The preview is an approximation, so ask them to check it once in Premiere.
 
 To change an existing transition, edit it in place and bump `version`. Panels re-download recipes whose version changed.
@@ -41,7 +41,7 @@ To change an existing transition, edit it in place and bump `version`. Panels re
 - **Points** are `{x, y}` fractions of the frame (centre is 0.5, 0.5) with `"unit": "frame"`. The panel converts to pixels when the param uses them.
 - **`ease`** on a key sets the curve to the next key. Options: `linear`, `hold`, `easeIn|Out|InOut` + `Sine|Quad|Cubic|Quart|Quint|Expo|Back`, or a cubic-bezier `[x1, y1, x2, y2]`. The panel bakes every key to one linear keyframe per sequence frame, so curves come out exactly the same at any frame rate.
 - **Audio** files live in `sfx/` (short WAV or MP3, licensed for redistribution). `t` is the start time relative to the cut.
-- The **Speed** control in the panel multiplies all times, so author at the natural 1× speed.
+- The **Duration** slider in the panel rescales all times, so author at the natural length. Add `"added": "YYYY-MM-DD"` so Newest sorting works.
 
 ## Effects (match names and param order)
 
@@ -53,6 +53,10 @@ To change an existing transition, edit it in place and bump `version`. Panels re
 | Directional Blur | `AE.ADBE Motion Blur` | 0 Direction (0 = vertical, 90 = horizontal) · 1 Blur Length |
 
 **This table hasn't been checked against Premiere yet.** Once Ash exports `catalog/effect-catalogue.json` (panel → Tools → Export effect catalogue), treat that file as the source of truth for match names and param indices, and update this table. `tools/render_preview.py` only simulates the four effects above. It skips any other effect with a warning, so recipes that use other effects need checking in Premiere.
+
+## Preview footage
+
+`render_preview.py` uses two built-in arena shots (warm amber A and teal B) so every preview matches. Use `--a still.jpg --b still.jpg` for a one-off, or drop `tools/footage/a.jpg` and `b.jpg` in to change the default for every transition. If you change the footage, re-render all transitions so the library stays consistent.
 
 ## Techniques that work
 
@@ -66,8 +70,8 @@ To change an existing transition, edit it in place and bump `version`. Panels re
 
 ```
 transitions/   recipes (source of truth)
-previews/      approximate MP4 previews (rendered)
-thumbs/        3-frame strips shown in the panel (rendered)
+previews/      GIF + MP4 previews for README and sharing (rendered)
+sprites/       sprite sheet + meta per transition: the panel's hover preview (rendered)
 sfx/           audio used by recipes
 catalog/       effect catalogue exported from Premiere
 plugin/        the UXP panel (manifest.json, index.html, main.js, easing.js, pako gzip)

@@ -67,13 +67,17 @@ for (const f of files) {
   validate(r, f);
   if (ids.has(r.id)) err(r.id, "duplicate id");
   ids.add(r.id);
-  const thumb = `thumbs/${r.id}.png`, preview = `previews/${r.id}.mp4`;
+  const sprite = `sprites/${r.id}.jpg`, spriteMeta = path.join(ROOT, `sprites/${r.id}.json`);
+  const preview = `previews/${r.id}.mp4`, gif = `previews/${r.id}.gif`;
   entries.push({
     id: r.id, name: r.name, category: r.category, tags: r.tags || [], description: r.description,
     version: r.version, duration: +(r.durationIn + r.durationOut).toFixed(3),
     file: `transitions/${f}`,
-    thumb: fs.existsSync(path.join(ROOT, thumb)) ? thumb : null,
+    sprite: fs.existsSync(path.join(ROOT, sprite)) && fs.existsSync(spriteMeta)
+      ? { file: sprite, ...JSON.parse(fs.readFileSync(spriteMeta, "utf8")) } : null,
     preview: fs.existsSync(path.join(ROOT, preview)) ? preview : null,
+    gif: fs.existsSync(path.join(ROOT, gif)) ? gif : null,
+    added: r.added || null,
     audio: (r.audio || []).map(a => a.file)
   });
 }
@@ -84,7 +88,7 @@ if (errors.length) {
 }
 console.log(`✓ ${entries.length} recipe(s) valid`);
 if (!process.argv.includes("--check")) {
-  const index = { schema: SCHEMA, minPluginVersion: "0.2.0", updated: new Date().toISOString(), transitions: entries };
+  const index = { schema: SCHEMA, minPluginVersion: "0.4.0", updated: new Date().toISOString(), transitions: entries };
   fs.writeFileSync(path.join(ROOT, "index.json"), JSON.stringify(index, null, 2) + "\n");
   console.log("✓ index.json written");
 }

@@ -15,13 +15,10 @@ const TPS = 254016000000;            // Premiere ticks per second
 const CLIP = 1;                       // Constants.TrackItemType.Clip
 const DEFAULT_LIB = "https://raw.githubusercontent.com/juanshot2/transition-lab-library/main/";
 const MEDIA_BIN = "Transition Lab Media";
-const PLUGIN_VERSION = "0.3.0";
+const PLUGIN_VERSION = "0.4.0";
 const TEMPLATE_SEQ = "TL Template Sequence";
 
 const $ = id => document.getElementById(id);
-let library = [];      // index entries
-let recipes = {};      // id -> recipe
-let selectedId = null;
 
 // ---------- logging & settings ----------
 function log(...a) {
@@ -306,7 +303,7 @@ async function importAudio(project, relPath) {
 // ---------- insert ----------
 async function insertTransition(id) {
   const recipe = await loadRecipe(id);
-  const speed = Number($("speed").value) || 1;
+  const speed = currentSpeed();
   const t0 = Date.now();
   const project = await ppro.Project.getActiveProject();
   if (!project) throw new Error("No open project");
@@ -405,6 +402,17 @@ async function applyToClips(project, seq, recipe, spans, cut, base) {
 }
 
 // ---------- library ----------
+let library = [];      // index entries
+let recipes = {};      // id -> recipe
+let selectedId = null;
+const ui = { tab: "all", hoverId: null, seqFps: 25, frames: null, busy: false };
+const store = {
+  get: (k, d) => { try { const v = localStorage.getItem(k); return v ? JSON.parse(v) : d; } catch (e) { return d; } },
+  set: (k, v) => { try { localStorage.setItem(k, JSON.stringify(v)); } catch (e) {} }
+};
+let favs = new Set(store.get("tl.favs", []));
+let recent = store.get("tl.recent", []);
+
 async function cacheFolder() { return lfs.getDataFolder(); }
 async function readCache(name) {
   try { const f = await (await cacheFolder()).getEntry(name); return JSON.parse(await f.read()); } catch (e) { return null; }
@@ -414,27 +422,30 @@ async function writeCache(name, obj) {
 }
 
 async function syncLibrary() {
-  $("status").textContent = "Syncing…";
+  $("libStatus").textContent = "Syncing…";
   try {
     const res = await fetch(settings.libUrl + "index.json?t=" + Date.now());
     if (!res.ok) throw new Error("HTTP " + res.status);
     const index = await res.json();
     if (index.minPluginVersion && cmpVer(index.minPluginVersion, PLUGIN_VERSION) > 0) {
-      log(`! The library needs plugin ${index.minPluginVersion}; this is ${PLUGIN_VERSION}. Some transitions may not work until you update.`);
+      toast(`Library needs panel ${index.minPluginVersion}. Update to see everything.`, "err");
     }
     await writeCache("index.json", index);
     library = index.transitions;
-    // drop cached recipes whose version changed
     const cached = (await readCache("recipes.json")) || {};
     for (const e of library) if (cached[e.id] && cached[e.id].version !== e.version) delete cached[e.id];
     recipes = cached;
-    $("status").textContent = `${library.length} transitions · synced ${new Date().toLocaleTimeString()}`;
+    $("libStatus").textContent = `${library.length} transitions · synced ${new Date().toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" })}`;
   } catch (e) {
     const index = await readCache("index.json");
     if (index) { library = index.transitions; recipes = (await readCache("recipes.json")) || {}; }
-    $("status").textContent = `Offline (${e.message}) · ${library.length} cached transitions`;
+    $("libStatus").textContent = `Offline · ${library.length} cached`;
+    log("sync failed: " + e.message);
   }
-  renderList();
+  if (!selectedId && library.length) selectedId = (recent.find(id => library.some(e => e.id === id))) || library[0].id;
+  renderCategories();
+  renderGrid();
+  updateDuration(true);
 }
 
 async function loadRecipe(id) {
@@ -444,7 +455,7 @@ async function loadRecipe(id) {
   const res = await fetch(settings.libUrl + entry.file + "?v=" + entry.version);
   if (!res.ok) throw new Error(`download ${entry.file}: HTTP ${res.status}`);
   const r = await res.json();
-  if (r.schema !== 1) throw new Error(`${r.name} needs a newer Transition Lab`);
+  if (r.schema !== 1) throw new Error(`${r.name} needs a newer panel`);
   recipes[id] = r;
   await writeCache("recipes.json", recipes);
   return r;
@@ -456,38 +467,200 @@ function cmpVer(a, b) {
   return 0;
 }
 
-function renderList() {
+// ---------- UI ----------
+function toast(msg, kind) {
+  const t = $("toast");
+  t.textContent = msg;
+  t.className = "toast" + (kind ? " " + kind : "");
+}
+
+function visibleEntries() {
   const q = $("search").value.trim().toLowerCase();
   const cat = $("category").value;
-  const cats = [...new Set(library.map(e => e.category))].sort();
-  const sel = $("category");
-  if (sel.options.length !== cats.length + 1) {
-    sel.innerHTML = '<option value="">All</option>' + cats.map(c => `<option value="${c}">${c}</option>`).join("");
-    sel.value = cat;
+  let list = library.slice();
+  if (ui.tab === "favs") list = list.filter(e => favs.has(e.id));
+  if (ui.tab === "recent") list = recent.map(id => list.find(e => e.id === id)).filter(Boolean);
+  if (cat) list = list.filter(e => e.category === cat);
+  if (q) list = list.filter(e => (e.name + " " + e.category + " " + (e.tags || []).join(" ")).toLowerCase().includes(q));
+  if (ui.tab !== "recent") {
+    const sort = $("sort").value;
+    if (sort === "az") list.sort((a, b) => a.name.localeCompare(b.name));
+    else if (sort === "short") list.sort((a, b) => a.duration - b.duration);
+    else list.sort((a, b) => (b.added || "").localeCompare(a.added || "") || library.indexOf(b) - library.indexOf(a));
   }
+  return list;
+}
+
+function renderCategories() {
+  const sel = $("category"), cur = sel.value;
+  const cats = [...new Set(library.map(e => e.category))].sort();
+  sel.innerHTML = '<option value="">All categories</option>' + cats.map(c => `<option value="${c}">${c}</option>`).join("");
+  sel.value = cats.includes(cur) ? cur : "";
+}
+
+function cardWidth() {
+  const g = $("grid");
+  const avail = (g.clientWidth || 320) - 24;             // padding + scrollbar
+  const cols = avail > 560 ? 4 : avail > 380 ? 3 : 2;
+  return { cols, w: Math.floor(avail / cols) - 6 };
+}
+
+const cards = new Map(); // id -> { el, img, entry, w, h }
+
+function renderGrid() {
   const grid = $("grid");
   grid.innerHTML = "";
-  for (const e of library) {
-    if (cat && e.category !== cat) continue;
-    const hay = (e.name + " " + e.category + " " + (e.tags || []).join(" ")).toLowerCase();
-    if (q && !hay.includes(q)) continue;
+  cards.clear();
+  const list = visibleEntries();
+  $("count").textContent = list.length ? String(list.length) : "";
+  const empty = $("empty");
+  if (!list.length) {
+    empty.textContent = ui.tab === "favs" ? "No favourites yet. Click the star on a transition to keep it here."
+      : ui.tab === "recent" ? "Transitions you apply will show up here." : "No transitions match.";
+    empty.classList.remove("hidden");
+  } else empty.classList.add("hidden");
+
+  const { w } = cardWidth();
+  const h = Math.round(w * 9 / 16);
+  for (const e of list) {
     const card = document.createElement("div");
     card.className = "card" + (e.id === selectedId ? " selected" : "");
-    if (e.thumb) { const img = document.createElement("img"); img.src = settings.libUrl + e.thumb + "?v=" + e.version; card.appendChild(img); }
-    const name = document.createElement("div"); name.className = "name"; name.textContent = e.name; card.appendChild(name);
-    const meta = document.createElement("div"); meta.className = "meta";
-    meta.textContent = `${e.category} · ${e.duration.toFixed(2)}s${e.audio && e.audio.length ? " · sound" : ""}`;
-    card.appendChild(meta);
-    card.addEventListener("click", () => { selectedId = e.id; renderList(); });
-    card.addEventListener("dblclick", () => { selectedId = e.id; doInsert(); });
+    card.style.width = w + "px";
+    const thumb = document.createElement("div");
+    thumb.className = "thumb";
+    thumb.style.width = w + "px";
+    thumb.style.height = h + "px";
+    let img = null;
+    if (e.sprite) {
+      img = document.createElement("img");
+      img.className = "sprite";
+      const rows = Math.ceil(e.sprite.frames / e.sprite.cols);
+      img.style.width = (e.sprite.cols * w) + "px";
+      img.style.height = (rows * h) + "px";
+      img.src = settings.libUrl + e.sprite.file + "?v=" + e.version;
+      thumb.appendChild(img);
+    }
+    const badge = document.createElement("div");
+    badge.className = "badge";
+    badge.textContent = e.category;
+    thumb.appendChild(badge);
+    const star = document.createElement("div");
+    star.className = "star";
+    const si = document.createElement("img");
+    si.src = favs.has(e.id) ? "icons/star-on.svg" : "icons/star.svg";
+    star.appendChild(si);
+    star.addEventListener("click", ev => { ev.stopPropagation(); toggleFav(e.id); });
+    thumb.appendChild(star);
+    card.appendChild(thumb);
+    const name = document.createElement("div");
+    name.className = "name";
+    name.textContent = e.name;
+    card.appendChild(name);
+
+    card.addEventListener("click", () => select(e.id));
+    card.addEventListener("dblclick", () => { select(e.id); doInsert(); });
+    const enter = () => { ui.hoverId = e.id; };
+    const leave = () => { if (ui.hoverId === e.id) { ui.hoverId = null; showFrame(cards.get(e.id), null); } };
+    card.addEventListener("mouseenter", enter); card.addEventListener("mouseover", enter);
+    card.addEventListener("mouseleave", leave);
     grid.appendChild(card);
+    const c = { el: card, img, entry: e, w, h, frame: 0 };
+    cards.set(e.id, c);
+    showFrame(c, null);
   }
 }
 
+// Sprite playback: one timer drives whichever card is hovered, otherwise the selected one.
+function showFrame(c, f) {
+  if (!c || !c.img) return;
+  const s = c.entry.sprite;
+  const frame = f === null ? s.poster : f;
+  const col = frame % s.cols, row = Math.floor(frame / s.cols);
+  c.img.style.left = (-col * c.w) + "px";
+  c.img.style.top = (-row * c.h) + "px";
+}
+let lastPlaying = null;
+setInterval(() => {
+  const id = ui.hoverId || selectedId;
+  const c = cards.get(id);
+  if (lastPlaying && lastPlaying !== id) showFrame(cards.get(lastPlaying), null);
+  lastPlaying = id;
+  if (!c || !c.img) return;
+  c.frame = (c.frame + 1) % c.entry.sprite.frames;
+  showFrame(c, c.frame);
+}, 40);
+
+function select(id) {
+  if (selectedId === id) return;
+  const prev = cards.get(selectedId);
+  if (prev) { prev.el.className = "card"; showFrame(prev, null); }
+  selectedId = id;
+  const c = cards.get(id);
+  if (c) { c.el.className = "card selected"; c.frame = 0; }
+  updateDuration(true);
+}
+
+function toggleFav(id) {
+  favs.has(id) ? favs.delete(id) : favs.add(id);
+  store.set("tl.favs", [...favs]);
+  renderGrid();
+}
+
+// Duration is shown in frames of the active sequence; it maps to a speed multiplier.
+function naturalFrames() {
+  const e = library.find(x => x.id === selectedId);
+  return e ? Math.max(2, Math.round(e.duration * ui.seqFps)) : 15;
+}
+async function refreshFps() {
+  try {
+    const project = await ppro.Project.getActiveProject();
+    const seq = project && await project.getActiveSequence();
+    if (seq) ui.seqFps = +(TPS / await frameTicksOf(seq)).toFixed(3);
+  } catch (e) {}
+}
+async function updateDuration(reset) {
+  await refreshFps();
+  const n = naturalFrames();
+  const sl = $("duration");
+  sl.min = String(Math.max(2, Math.round(n * 0.4)));
+  sl.max = String(Math.round(n * 2.5));
+  if (reset) sl.value = String(n);
+  showDuration();
+}
+function showDuration() {
+  const v = Number($("duration").value);
+  const n = naturalFrames();
+  $("durationLabel").textContent = `${v} frames`;
+  $("applyLabel").textContent = selectedId ? `Apply ${(library.find(e => e.id === selectedId) || {}).name || ""}` : "Apply at playhead";
+  ui.frames = v;
+  $("duration").title = v === n ? "Default length" : `${(v / n).toFixed(2)}× default length`;
+}
+function currentSpeed() {
+  const n = naturalFrames();
+  return (Number($("duration").value) || n) / n;
+}
+
 async function doInsert() {
-  if (!selectedId) { log("Pick a transition first."); return; }
-  try { await insertTransition(selectedId); }
-  catch (e) { log("✗ " + (e && e.message ? e.message : e)); }
+  if (ui.busy) return;
+  if (!selectedId) { toast("Pick a transition first.", "err"); return; }
+  ui.busy = true;
+  $("apply").classList.add("busy");
+  toast("Applying…");
+  try {
+    await insertTransition(selectedId);
+    recent = [selectedId, ...recent.filter(id => id !== selectedId)].slice(0, 16);
+    store.set("tl.recent", recent);
+    const e = library.find(x => x.id === selectedId);
+    toast(`✓ ${e ? e.name : "Transition"} applied`, "ok");
+    if (ui.tab === "recent") renderGrid();
+  } catch (e) {
+    const msg = e && e.message ? e.message : String(e);
+    log("✗ " + msg);
+    toast(msg, "err");
+  } finally {
+    ui.busy = false;
+    $("apply").classList.remove("busy");
+  }
 }
 
 // ---------- tools ----------
@@ -568,16 +741,39 @@ async function captureSelection() {
 }
 
 // ---------- wiring ----------
-$("search").addEventListener("input", renderList);
-$("category").addEventListener("change", renderList);
-$("insert").addEventListener("click", doInsert);
+for (const t of document.querySelectorAll(".tab")) {
+  t.addEventListener("click", () => {
+    ui.tab = t.getAttribute("data-tab");
+    for (const o of document.querySelectorAll(".tab")) o.classList.toggle("active", o === t);
+    renderGrid();
+  });
+}
+$("search").addEventListener("input", renderGrid);
+$("category").addEventListener("change", renderGrid);
+$("sort").addEventListener("change", renderGrid);
+$("duration").addEventListener("input", showDuration);
+$("apply").addEventListener("click", doInsert);
+$("openSettings").addEventListener("click", () => $("settings").classList.remove("hidden"));
+$("closeSettings").addEventListener("click", () => $("settings").classList.add("hidden"));
 $("sync").addEventListener("click", syncLibrary);
 $("catalogue").addEventListener("click", () => exportCatalogue().catch(e => log("✗ " + e.message)));
 $("capture").addEventListener("click", () => captureSelection().catch(e => log("✗ " + e.message)));
 $("clearLog").addEventListener("click", () => { $("log").textContent = ""; });
 $("seqTime").checked = settings.seqTime;
 $("seqTime").addEventListener("change", e => { settings.seqTime = e.target.checked; });
+$("mode").value = store.get("tl.mode", "auto");
+$("mode").addEventListener("change", e => store.set("tl.mode", e.target.value));
 $("libUrl").value = settings.libUrl;
 $("libUrl").addEventListener("change", e => { settings.libUrl = e.target.value.trim() || DEFAULT_LIB; syncLibrary(); });
+$("version").textContent = "GRAPS Transitions " + PLUGIN_VERSION;
+
+document.addEventListener("keydown", e => {
+  const typing = document.activeElement && document.activeElement.tagName === "INPUT" && document.activeElement.type === "text";
+  if (e.key === "/" && !typing) { e.preventDefault(); $("search").focus(); }
+  else if (e.key === "Escape") { $("search").value = ""; renderGrid(); }
+  else if (e.key === "Enter") { e.preventDefault(); doInsert(); }
+});
+let resizeTimer = null;
+window.addEventListener("resize", () => { clearTimeout(resizeTimer); resizeTimer = setTimeout(renderGrid, 120); });
 
 syncLibrary();

@@ -1,8 +1,8 @@
 {
   "manifestVersion": 5,
   "id": "com.transitionlab.panel",
-  "name": "Transition Lab",
-  "version": "0.3.0",
+  "name": "GRAPS Transitions",
+  "version": "0.4.0",
   "main": "index.html",
   "host": {
     "app": "premierepro",
@@ -12,10 +12,10 @@
     {
       "type": "panel",
       "id": "transitionLabPanel",
-      "label": { "default": "Transition Lab" },
+      "label": { "default": "GRAPS Transitions" },
       "minimumSize": { "width": 260, "height": 320 },
       "maximumSize": { "width": 2000, "height": 2000 },
-      "preferredDockedSize": { "width": 340, "height": 620 },
+      "preferredDockedSize": { "width": 380, "height": 720 },
       "preferredFloatingSize": { "width": 380, "height": 660 }
     }
   ],

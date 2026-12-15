@@ -13,8 +13,9 @@ import numpy as np
 import cv2
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
-W, H, FPS = 960, 540, 25
-PAD = 0.4  # seconds of plain footage either side
+W, H, FPS = 640, 360, 25
+PAD = 0.45  # seconds of plain footage either side
+SPRITE_W, SPRITE_H, SPRITE_COLS = 256, 144, 8
 
 # ---------- easing (mirrors plugin/easing.js) ----------
 def _p(k):
@@ -66,33 +67,95 @@ def value_at(p, t):
 def params(effect, t):
     return {p["name"]: value_at(p, t) for p in effect.get("params", [])}
 
-# ---------- synthetic footage ----------
-def make_shot(seed, hue_a, hue_b, label):
+# ---------- preview footage ----------
+# Two contrasting "arena" shots so the cut reads instantly: A is warm amber,
+# B is cool teal. Real stills can replace them: --a path.jpg --b path.jpg
+def _glow(img, centers, color, radius, strength):
+    small = np.zeros((H // 4, W // 4, 3), np.float32)
+    for (x, y) in centers:
+        cv2.circle(small, (int(x / 4), int(y / 4)), max(1, int(radius / 4)), color, -1, cv2.LINE_AA)
+    small = cv2.GaussianBlur(small, (0, 0), radius / 4)
+    big = cv2.resize(small, (W, H), interpolation=cv2.INTER_LINEAR)
+    return np.clip(img + big * strength, 0, 255)
+
+def _gradient(top, bottom):
+    t = np.linspace(0, 1, H, dtype=np.float32)[:, None, None]
+    return (np.array(top, np.float32) * (1 - t) + np.array(bottom, np.float32) * t) * np.ones((H, W, 3), np.float32)
+
+def _haze(seed, color, amount):
     rng = np.random.default_rng(seed)
-    y, x = np.mgrid[0:H, 0:W].astype(np.float32)
-    g = (x / W * 0.7 + y / H * 0.3)
-    hsv = np.zeros((H, W, 3), np.uint8)
-    hsv[..., 0] = (hue_a + (hue_b - hue_a) * g).astype(np.uint8)
-    hsv[..., 1] = 150
-    hsv[..., 2] = (90 + 110 * g).astype(np.uint8)
-    img = cv2.cvtColor(hsv, cv2.COLOR_HSV2BGR)
-    for _ in range(14):
-        c = tuple(int(v) for v in rng.integers(60, 255, 3))
-        cv2.circle(img, (int(rng.integers(0, W)), int(rng.integers(0, H))), int(rng.integers(15, 70)), c, -1, cv2.LINE_AA)
-    for i in range(0, W, 80):
-        cv2.line(img, (i, 0), (i, H), (255, 255, 255), 1, cv2.LINE_AA)
-    cv2.putText(img, label, (W // 2 - 95, H // 2 + 70), cv2.FONT_HERSHEY_DUPLEX, 6, (255, 255, 255), 12, cv2.LINE_AA)
-    cv2.putText(img, label, (W // 2 - 95, H // 2 + 70), cv2.FONT_HERSHEY_DUPLEX, 6, (30, 30, 30), 4, cv2.LINE_AA)
+    n = cv2.resize(rng.random((9, 16)).astype(np.float32), (W, H), interpolation=cv2.INTER_CUBIC)
+    n = cv2.GaussianBlur(n, (0, 0), 25)
+    return n[..., None] * np.array(color, np.float32) * amount
+
+def _crowd(img, seed, y0, tint):
+    rng = np.random.default_rng(seed)
+    for row in range(4):
+        y = y0 + row * 14
+        for x in range(-10, W + 10, 9):
+            r = int(rng.integers(6, 10))
+            shade = 12 + row * 4
+            cv2.circle(img, (x + int(rng.integers(-3, 3)), y + int(rng.integers(-3, 3))), r, (shade, shade, shade + 4), -1, cv2.LINE_AA)
+    cv2.rectangle(img, (0, y0 + 50), (W, H), (14, 14, 18), -1)
+    for _ in range(40):  # phone lights
+        x, y = int(rng.integers(0, W)), int(rng.integers(y0, y0 + 50))
+        cv2.circle(img, (x, y), 1, tint, -1, cv2.LINE_AA)
+
+def _figure(img, cx, base, scale, color):
+    s = scale
+    cv2.ellipse(img, (cx, int(base - 150 * s)), (int(20 * s), int(25 * s)), 0, 0, 360, color, -1, cv2.LINE_AA)   # head
+    cv2.rectangle(img, (int(cx - 10 * s), int(base - 132 * s)), (int(cx + 10 * s), int(base - 112 * s)), color, -1)  # neck
+    cv2.ellipse(img, (cx, int(base - 92 * s)), (int(66 * s), int(30 * s)), 0, 180, 360, color, -1, cv2.LINE_AA)  # shoulders
+    pts = np.array([[cx - 66 * s, base - 92 * s], [cx + 66 * s, base - 92 * s], [cx + 54 * s, base], [cx - 54 * s, base]], np.int32)
+    cv2.fillPoly(img, [pts], color, cv2.LINE_AA)
+    for side in (-1, 1):  # arms
+        cv2.ellipse(img, (int(cx + side * 70 * s), int(base - 50 * s)), (int(14 * s), int(48 * s)), side * 8, 0, 360, color, -1, cv2.LINE_AA)
+
+def shot_a():
+    img = _gradient((40, 22, 18), (18, 40, 70))            # BGR: deep navy to warm
+    img = img + _haze(3, (40, 90, 160), 0.9)
+    img = _glow(img, [(90, 30), (W - 110, 40), (W // 2, 10)], (80, 170, 255), 70, 1.3)
+    img = _glow(img, [(x, 22) for x in range(60, W, 70)], (160, 220, 255), 10, 2.2)
+    img = img.astype(np.uint8)
+    for i, y in enumerate((228, 252, 276)):                  # ring ropes
+        cv2.line(img, (0, y + 18), (W, y - 6), (235, 235, 240) if i != 1 else (60, 60, 210), 3, cv2.LINE_AA)
+    cv2.rectangle(img, (W - 150, 200), (W - 138, 300), (40, 40, 48), -1)
+    _crowd(img, 7, 292, (150, 220, 255))
+    _figure(img, int(W * 0.36), 300, 0.9, (16, 14, 14))
     return img
 
-SHOT_A = make_shot(1, 5, 25, "A")
-SHOT_B = make_shot(2, 95, 120, "B")
+def shot_b():
+    img = _gradient((48, 34, 6), (20, 14, 4))               # teal
+    img = img + _haze(11, (120, 105, 25), 0.8)
+    img = _glow(img, [(W // 2, 120)], (170, 175, 90), 120, 1.0)
+    img = _glow(img, [(x, 18) for x in range(40, W, 52)], (230, 255, 220), 8, 2.0)
+    img = img.astype(np.uint8)
+    for k in range(5):                                       # light beams
+        x = 80 + k * 120
+        beam = np.zeros_like(img)
+        cv2.fillPoly(beam, [np.array([[x - 6, 0], [x + 6, 0], [x + 90 - k * 40, H], [x - 40 - k * 20, H]], np.int32)], (55, 70, 30), cv2.LINE_AA)
+        img = cv2.add(img, cv2.GaussianBlur(beam, (0, 0), 9))
+    cv2.line(img, (W - 220, H), (W, 210), (220, 230, 230), 3, cv2.LINE_AA)
+    cv2.line(img, (W - 260, H), (W, 245), (220, 230, 230), 3, cv2.LINE_AA)
+    _figure(img, int(W * 0.55), H + 40, 1.6, (10, 14, 12))
+    return img
+
+def load_still(path):
+    img = cv2.imread(path)
+    h, w = img.shape[:2]
+    s = max(W / w, H / h)
+    img = cv2.resize(img, (int(w * s + 0.5), int(h * s + 0.5)), interpolation=cv2.INTER_AREA)
+    y, x = (img.shape[0] - H) // 2, (img.shape[1] - W) // 2
+    return img[y:y + H, x:x + W].copy()
+
+SHOT_A = SHOT_B = None
 
 def footage(t):
-    # gentle drift so the shots read as video
+    # slow push-in so the shots read as video
     img = SHOT_A if t < 0 else SHOT_B
-    dx = 12 * math.sin(t * 2)
-    return cv2.warpAffine(img, np.float32([[1, 0, dx], [0, 1, 0]]), (W, H), borderMode=cv2.BORDER_REFLECT)
+    s = 1.04 + 0.03 * (t + 1)
+    M = cv2.getRotationMatrix2D((W / 2, H / 2), 0, s)
+    return cv2.warpAffine(img, M, (W, H), borderMode=cv2.BORDER_REFLECT)
 
 # ---------- effect simulations ----------
 def to_px(pt):
@@ -168,24 +231,54 @@ def render(rid):
     recipe = json.load(open(os.path.join(ROOT, "transitions", rid + ".json")))
     t0, t1 = -recipe["durationIn"] - PAD, recipe["durationOut"] + PAD
     n = int(round((t1 - t0) * FPS))
-    os.makedirs(os.path.join(ROOT, "previews"), exist_ok=True)
-    os.makedirs(os.path.join(ROOT, "thumbs"), exist_ok=True)
-    out = os.path.join(ROOT, "previews", rid + ".mp4")
+    for d in ("previews", "sprites"):
+        os.makedirs(os.path.join(ROOT, d), exist_ok=True)
+    warned, frames = set(), []
+    for i in range(n):
+        frames.append(render_frame(recipe, t0 + i / FPS, warned))
+    cut_index = int(round(-t0 * FPS))
+
+    # MP4 (sharing / README)
+    mp4 = os.path.join(ROOT, "previews", rid + ".mp4")
     ff = subprocess.Popen(["ffmpeg", "-y", "-loglevel", "error", "-f", "rawvideo", "-pix_fmt", "bgr24",
                            "-s", f"{W}x{H}", "-r", str(FPS), "-i", "-", "-c:v", "libx264", "-preset", "veryfast",
-                           "-crf", "23", "-pix_fmt", "yuv420p", "-movflags", "+faststart", out], stdin=subprocess.PIPE)
-    warned, frames = set(), {}
-    thumb_times = [-recipe["durationIn"] * 0.5, -1 / FPS, recipe["durationOut"] * 0.5]
-    for i in range(n):
-        t = t0 + i / FPS
-        f = render_frame(recipe, t, warned)
-        ff.stdin.write(f.tobytes())
+                           "-crf", "26", "-pix_fmt", "yuv420p", "-movflags", "+faststart", mp4], stdin=subprocess.PIPE)
+    for f in frames: ff.stdin.write(f.tobytes())
     ff.stdin.close(); ff.wait()
-    tiles = [cv2.resize(render_frame(recipe, t, warned), (320, 180), interpolation=cv2.INTER_AREA) for t in thumb_times]
-    strip = np.hstack([np.pad(x, ((0, 0), (0, 4), (0, 0)), constant_values=24) for x in tiles])[:, :-4]
-    cv2.imwrite(os.path.join(ROOT, "thumbs", rid + ".png"), strip)
-    print(f"✓ {rid}: {n} frames → previews/{rid}.mp4, thumbs/{rid}.png")
+
+    # GIF (README / sharing), small
+    gif = os.path.join(ROOT, "previews", rid + ".gif")
+    subprocess.run(["ffmpeg", "-y", "-loglevel", "error", "-i", mp4, "-vf",
+                    "fps=20,scale=320:-1:flags=lanczos,split[a][b];[a]palettegen=max_colors=96[p];[b][p]paletteuse=dither=bayer:bayer_scale=4",
+                    "-loop", "0", gif], check=True)
+
+    # Sprite sheet (panel): every frame in a grid, one JPEG
+    rows = (n + SPRITE_COLS - 1) // SPRITE_COLS
+    sheet = np.zeros((rows * SPRITE_H, SPRITE_COLS * SPRITE_W, 3), np.uint8)
+    for i, f in enumerate(frames):
+        r, c = divmod(i, SPRITE_COLS)
+        sheet[r * SPRITE_H:(r + 1) * SPRITE_H, c * SPRITE_W:(c + 1) * SPRITE_W] = cv2.resize(f, (SPRITE_W, SPRITE_H), interpolation=cv2.INTER_AREA)
+    sp = os.path.join(ROOT, "sprites", rid + ".jpg")
+    cv2.imwrite(sp, sheet, [cv2.IMWRITE_JPEG_QUALITY, 60, cv2.IMWRITE_JPEG_PROGRESSIVE, 1])
+    # poster: the frame just before the cut, mid-motion, so the still reads as the transition
+    poster = max(0, cut_index - 1)
+    meta = {"frames": n, "cols": SPRITE_COLS, "w": SPRITE_W, "h": SPRITE_H, "fps": FPS, "poster": poster}
+    json.dump(meta, open(os.path.join(ROOT, "sprites", rid + ".json"), "w"))
+    kb = lambda p: os.path.getsize(p) // 1024
+    print(f"✓ {rid}: {n} frames · sprite {kb(sp)} KB · gif {kb(gif)} KB · mp4 {kb(mp4)} KB")
 
 if __name__ == "__main__":
-    ids = sys.argv[1:] or sorted(f[:-5] for f in os.listdir(os.path.join(ROOT, "transitions")) if f.endswith(".json"))
+    import argparse
+    ap = argparse.ArgumentParser()
+    ap.add_argument("ids", nargs="*")
+    ap.add_argument("--a", help="still image for the outgoing shot")
+    ap.add_argument("--b", help="still image for the incoming shot")
+    args = ap.parse_args()
+    default_a = os.path.join(ROOT, "tools", "footage", "a.jpg")
+    default_b = os.path.join(ROOT, "tools", "footage", "b.jpg")
+    pa = args.a or (default_a if os.path.exists(default_a) else None)
+    pb = args.b or (default_b if os.path.exists(default_b) else None)
+    SHOT_A = load_still(pa) if pa else shot_a()
+    SHOT_B = load_still(pb) if pb else shot_b()
+    ids = args.ids or sorted(f[:-5] for f in os.listdir(os.path.join(ROOT, "transitions")) if f.endswith(".json"))
     for rid in ids: render(rid)

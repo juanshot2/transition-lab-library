@@ -1,7 +1,7 @@
 {
   "schema": 1,
-  "minPluginVersion": "0.2.0",
-  "updated": "2026-12-15T12:07:49.385Z",
+  "minPluginVersion": "0.4.0",
+  "updated": "2026-12-15T12:48:47.063Z",
   "transitions": [
     {
       "id": "slide-up",
@@ -16,8 +16,18 @@
       "version": 1,
       "duration": 0.6,
       "file": "transitions/slide-up.json",
-      "thumb": "thumbs/slide-up.png",
+      "sprite": {
+        "file": "sprites/slide-up.jpg",
+        "frames": 38,
+        "cols": 8,
+        "w": 256,
+        "h": 144,
+        "fps": 25,
+        "poster": 18
+      },
       "preview": "previews/slide-up.mp4",
+      "gif": "previews/slide-up.gif",
+      "added": "2026-12-15",
       "audio": []
     },
     {
@@ -33,8 +43,18 @@
       "version": 2,
       "duration": 0.8,
       "file": "transitions/spin.json",
-      "thumb": "thumbs/spin.png",
+      "sprite": {
+        "file": "sprites/spin.jpg",
+        "frames": 43,
+        "cols": 8,
+        "w": 256,
+        "h": 144,
+        "fps": 25,
+        "poster": 20
+      },
       "preview": "previews/spin.mp4",
+      "gif": "previews/spin.gif",
+      "added": "2026-12-15",
       "audio": []
     },
     {
@@ -51,8 +71,18 @@
       "version": 1,
       "duration": 0.6,
       "file": "transitions/whip-left.json",
-      "thumb": "thumbs/whip-left.png",
+      "sprite": {
+        "file": "sprites/whip-left.jpg",
+        "frames": 38,
+        "cols": 8,
+        "w": 256,
+        "h": 144,
+        "fps": 25,
+        "poster": 18
+      },
       "preview": "previews/whip-left.mp4",
+      "gif": "previews/whip-left.gif",
+      "added": "2026-12-15",
       "audio": []
     },
     {
@@ -69,8 +99,18 @@
       "version": 1,
       "duration": 0.6,
       "file": "transitions/whip-right.json",
-      "thumb": "thumbs/whip-right.png",
+      "sprite": {
+        "file": "sprites/whip-right.jpg",
+        "frames": 38,
+        "cols": 8,
+        "w": 256,
+        "h": 144,
+        "fps": 25,
+        "poster": 18
+      },
       "preview": "previews/whip-right.mp4",
+      "gif": "previews/whip-right.gif",
+      "added": "2026-12-15",
       "audio": []
     },
     {
@@ -87,8 +127,18 @@
       "version": 1,
       "duration": 0.7,
       "file": "transitions/zoom-punch.json",
-      "thumb": "thumbs/zoom-punch.png",
+      "sprite": {
+        "file": "sprites/zoom-punch.jpg",
+        "frames": 40,
+        "cols": 8,
+        "w": 256,
+        "h": 144,
+        "fps": 25,
+        "poster": 19
+      },
       "preview": "previews/zoom-punch.mp4",
+      "gif": "previews/zoom-punch.gif",
+      "added": "2026-12-15",
       "audio": []
     }
   ]

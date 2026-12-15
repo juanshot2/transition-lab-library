@@ -2,67 +2,86 @@
 <html>
 <head>
   <meta charset="utf-8">
-  <style>
-    body { font-family: sans-serif; font-size: 12px; color: #ddd; background: #232323; margin: 0; padding: 8px; }
-    .bar { display: flex; align-items: center; margin-bottom: 6px; }
-    .bar > * { margin-right: 6px; }
-    input[type=text], select { background: #1b1b1b; color: #ddd; border: 1px solid #444; border-radius: 4px; padding: 4px 6px; font-size: 12px; }
-    #search { flex: 1; }
-    button { background: #3a3a3a; color: #eee; border: 1px solid #555; border-radius: 4px; padding: 5px 9px; font-size: 12px; }
-    button.primary { background: #2d6cdf; border-color: #2d6cdf; }
-    #grid { border: 1px solid #383838; border-radius: 4px; height: 300px; overflow-y: auto; margin-bottom: 6px; }
-    .card { padding: 6px; border-bottom: 1px solid #333; }
-    .card.selected { background: #24467f; }
-    .card img { width: 100%; border-radius: 3px; display: block; margin-bottom: 4px; }
-    .card .name { font-weight: bold; }
-    .card .meta { color: #999; font-size: 11px; }
-    #status { color: #999; font-size: 11px; margin-bottom: 6px; }
-    #log { white-space: pre-wrap; font-family: monospace; font-size: 10px; background: #1a1a1a; border: 1px solid #333; border-radius: 4px; padding: 6px; height: 140px; overflow-y: auto; }
-    details { margin: 6px 0; }
-    summary { color: #aaa; }
-  </style>
+  <link rel="stylesheet" href="styles.css">
 </head>
 <body>
-  <div class="bar">
-    <input type="text" id="search" placeholder="Search transitions">
-    <select id="category"><option value="">All</option></select>
-  </div>
-  <div id="status">Loading library…</div>
-  <div id="grid"></div>
+  <div id="app">
+    <header class="top">
+      <img class="logo" src="icons/logo.svg">
+      <div class="brand"><span class="brand-strong">GRAPS</span> Transitions</div>
+      <div class="spacer"></div>
+      <div class="icon-btn" id="openSettings" title="Settings"><img src="icons/gear.svg"></div>
+    </header>
 
-  <div class="bar">
-    <label>Speed</label>
-    <select id="speed">
-      <option value="0.5">0.5×</option><option value="0.75">0.75×</option>
-      <option value="1" selected>1×</option>
-      <option value="1.5">1.5×</option><option value="2">2×</option>
-    </select>
-    <input type="checkbox" id="withAudio" checked><label for="withAudio">Audio</label>
-  </div>
-  <div class="bar">
-    <label>Apply to</label>
-    <select id="mode">
-      <option value="auto" selected>Auto</option>
-      <option value="adjustment">Adjustment layer</option>
-      <option value="clips">Clips at the cut</option>
-    </select>
-  </div>
-  <div class="bar">
-    <button id="insert" class="primary">Insert at playhead</button>
-    <button id="sync">Sync library</button>
-  </div>
-
-  <details>
-    <summary>Tools</summary>
-    <div class="bar" style="margin-top:6px; flex-wrap: wrap;">
-      <button id="catalogue">Export effect catalogue</button>
-      <button id="capture">Capture selected clip</button>
-      <button id="clearLog">Clear log</button>
+    <div class="search">
+      <img class="search-icon" src="icons/search.svg">
+      <input type="text" id="search" placeholder="Search transitions">
+      <div class="kbd">/</div>
     </div>
-    <div class="bar"><input type="checkbox" id="seqTime"><label for="seqTime">Keyframes use sequence time</label></div>
-    <div class="bar"><label>Library</label><input type="text" id="libUrl" style="flex:1"></div>
-  </details>
-  <div id="log"></div>
+
+    <nav class="tabs">
+      <div class="tab active" data-tab="all">All</div>
+      <div class="tab" data-tab="favs">Favourites</div>
+      <div class="tab" data-tab="recent">Recent</div>
+      <div class="spacer"></div>
+      <div class="count" id="count"></div>
+    </nav>
+
+    <div class="filters">
+      <select id="category"><option value="">All categories</option></select>
+      <select id="sort">
+        <option value="newest">Newest</option>
+        <option value="az">A–Z</option>
+        <option value="short">Shortest</option>
+      </select>
+    </div>
+
+    <div id="grid"></div>
+    <div id="empty" class="empty hidden"></div>
+
+    <footer class="bottom">
+      <div class="duration">
+        <span class="label">Duration</span>
+        <input type="range" id="duration" min="4" max="60" step="1" value="15">
+        <div class="pill" id="durationLabel">15 frames</div>
+      </div>
+      <div class="apply" id="apply"><span id="applyLabel">Apply at playhead</span><span class="enter">↵</span></div>
+      <div class="toast" id="toast"></div>
+    </footer>
+  </div>
+
+  <div id="settings" class="drawer hidden">
+    <div class="drawer-head">
+      <div class="drawer-title">Settings</div>
+      <div class="spacer"></div>
+      <div class="icon-btn" id="closeSettings"><img src="icons/close.svg"></div>
+    </div>
+    <div class="drawer-body">
+      <div class="section">Applying</div>
+      <div class="row"><span>Apply to</span>
+        <select id="mode">
+          <option value="auto">Auto</option>
+          <option value="adjustment">Adjustment layer</option>
+          <option value="clips">Clips at the cut</option>
+        </select>
+      </div>
+      <div class="row"><span>Include sound effects</span><input type="checkbox" id="withAudio" checked></div>
+      <div class="row"><span>Keyframes use sequence time</span><input type="checkbox" id="seqTime"></div>
+
+      <div class="section">Library</div>
+      <div class="row"><span id="libStatus">Not synced</span><div class="btn" id="sync">Sync now</div></div>
+      <div class="row col"><span>Library address</span><input type="text" id="libUrl"></div>
+
+      <div class="section">Tools</div>
+      <div class="row wrap">
+        <div class="btn" id="catalogue">Export effect catalogue</div>
+        <div class="btn" id="capture">Capture selected clip</div>
+        <div class="btn" id="clearLog">Clear log</div>
+      </div>
+      <div id="log"></div>
+      <div class="version" id="version"></div>
+    </div>
+  </div>
 
   <script src="pako_deflate.min.js"></script>
   <script src="easing.js"></script>
